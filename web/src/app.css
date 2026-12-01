@@ -392,3 +392,10 @@ button.chip{border:0;color:inherit}
 .antrag .why{margin:8px 0;font-weight:600}
 button.dchip.todo{cursor:pointer;border:1.5px dashed var(--edge);color:var(--ink)}
 @media(min-width:900px){.composer{bottom:12px}.chat{min-height:calc(100dvh - 62px)}}
+
+/* Foto-Aufgabe: großer Knopf auf „Heute“ */
+.foto-big{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card);color:var(--ink);border:2px solid var(--brand);border-radius:18px;padding:12px 14px;margin-bottom:10px;box-shadow:0 3px 0 var(--brand-d)}
+.foto-big:active{transform:translateY(2px);box-shadow:0 1px 0 var(--brand-d)}
+.foto-big .fb-ic{flex:none;width:48px;height:48px;border-radius:14px;display:grid;place-items:center;background:var(--brand);color:#fff}
+.foto-big b{display:block;font-size:17px}.foto-big small{display:block;color:var(--muted);font-size:13px;line-height:1.3;margin-top:2px}
+.foto-big.locked{border-color:var(--edge);box-shadow:0 3px 0 var(--edge)}.foto-big.locked .fb-ic{background:var(--soft);color:var(--muted)}

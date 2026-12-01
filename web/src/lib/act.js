@@ -4,6 +4,7 @@ import { open, toast, rain, tryDo } from './ui.svelte.js';
 import { DEFAULT_RAIN } from '../../../shared/logic.js';
 import Team from '../sheets/Team.svelte';
 import Camera from '../sheets/Camera.svelte';
+import FotoVorschlag from '../sheets/FotoVorschlag.svelte';
 
 const shoot = (label, kind) => open(Camera, { label, kind }, true);
 const CHEERS = ['Mega!', 'Stark gemacht!', 'Sauber!', 'Du rockst!', 'Haken dran!'];
@@ -46,6 +47,22 @@ export async function finish(e) {
     toast(`${CHEERS[Math.floor(Math.random() * CHEERS.length)]} +${res.points} Punkte`);
     await sendVideo(e.id, 'after', img.video);
   }
+}
+/** Foto-Aufgabe: erst das Vorher-Foto, ohne vorher zu sagen, was. Den Rest erkennt Claude beim Nachher-Foto. */
+export async function fotoAufgabe() {
+  if (G.extrasLocked) return toast(`Erst deine Dienste, dann Extras. Noch ${G.myOpen.length} offen.`);
+  const img = await open(Camera, { label: 'Foto-Aufgabe: erst so, wie es jetzt aussieht', kind: 'before', noVideo: true }, true);
+  if (img && (await tryDo(() => post('/foto/start', photoOnly(img))))) toast('Vorher ist drin. Jetzt loslegen! Danach unter „Meins“ auf „Weiter“ tippen.', 4500);
+}
+/** Foto-Aufgabe weiter: Nachher-Foto (falls noch keins da ist oder nochmal), dann Claudes Vorschlag speichern. */
+export async function fotoWeiter(e, neu = false) {
+  if (neu || !e.after_photo || !e.ai?.vorschlag && !e.ai?.wartet) {
+    const wait = (+S.settings.min_minutes || 0) * 60e3 - (Date.now() - new Date(e.before_at));
+    if (wait > 0) return toast(`So schnell? Noch ${Math.ceil(wait / 60e3)} Min. Erst machen, dann Foto!`);
+    const img = await open(Camera, { label: 'Foto-Aufgabe: so sieht es jetzt aus', kind: 'after', noVideo: true }, true);
+    if (!img || !(await tryDo(() => post(`/foto/${e.id}/nachher`, photoOnly(img))))) return;
+  }
+  if ((await open(FotoVorschlag, { id: e.id })) === 'nochmal') return fotoWeiter(e, true);
 }
 export async function redo(e) {
   const img = await shoot(e.title, 'after');

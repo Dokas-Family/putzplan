@@ -4,7 +4,7 @@ import { q, row, out, insert, patch, save, remove, settings, getMeta, setMeta, i
 import { on, Fail, now, emit, emitDel, emitAll, emitSettings, emitSay, restoreRow, hashPin, checkPin, pinGuard, startSession, endSession, openStream, dropStreams, STREAM, VERSION } from './core.js';
 import { notify, publicKey } from './push.js';
 import { ensurePlan, initPlan, takeBack, freeUp, tell, fixDays } from './plan.js';
-import { soon, reviewNow, reviewerReady, heard } from './reviewer.js';
+import { soon, reviewNow, reviewerReady, heard, fotoJetzt, fotoKommentar } from './reviewer.js';
 import { antraegeFor, chatLast, chatReady } from './chat.js';
 import * as L from '../shared/logic.js';
 
@@ -169,6 +169,7 @@ on('POST', '/api/entries/:id/finish', 'member', ({ p, body, me }) => {
   const e = entry(p.id);
   if (e.member_id !== me.id) throw new Fail(403, 'Nur wer das Vorher-Foto gemacht hat, darf abhaken');
   if (e.status !== 'started') throw new Fail(409, 'Diese Aufgabe läuft nicht');
+  if (isFoto(e)) throw new Fail(400, 'Foto-Aufgaben bitte über „Weiter“ abschließen');
   const wait = (+settings().min_minutes || 0) * 60e3 - (Date.now() - new Date(e.before_at));
   if (wait > 0) throw new Fail(400, `So schnell? Noch ${Math.ceil(wait / 60e3)} Min. Erst putzen, dann Foto!`);
   const t = e.task_id === 'wasch' ? L.WASCH : row('tasks', e.task_id);
@@ -195,7 +196,8 @@ on('POST', '/api/entries/:id/cancel', 'member', ({ p, me }) => {
   if (e.member_id !== me.id && me.role !== 'admin') throw new Fail(403, 'Das ist nicht deine Aufgabe');
   if (e.status !== 'started') throw new Fail(409, 'Diese Aufgabe läuft nicht');
   // Dienste und Eigenes bleiben auf der Liste, alles andere wird wieder frei
-  if (e.task_id === 'adhoc' || L.isDuty(e)) patch('entries', e.id, { status: 'todo', before_photo: null, before_at: null, before_video: null, helpers: [] });
+  if (isFoto(e)) { patch('entries', e.id, { status: 'rejected', note: 'foto abgebrochen', before_photo: null, after_photo: null, before_video: null }); delPhoto(e.after_photo); }
+  else if (e.task_id === 'adhoc' || L.isDuty(e)) patch('entries', e.id, { status: 'todo', before_photo: null, before_at: null, before_video: null, helpers: [] });
   else patch('entries', e.id, { status: 'rejected', note: 'abgebrochen', before_photo: null, before_video: null });
   delPhoto(e.before_photo);
   delVideo(e.before_video);
@@ -269,6 +271,72 @@ on('POST', '/api/entries/adhoc', 'member', ({ body, me }) => {
   if (who !== me.id) notify(who, 'Neue Aufgabe für dich', title);
   if (kind === 'assign') addLog(me, `hat ${nameOf(who)} „${title}“ zugewiesen`, [{ t: 'entries', id, del: true, only: { status: 'todo' } }]);
   emitEntry(id);
+});
+// ---------- Foto-Aufgabe: Vorher-Foto, machen, Nachher-Foto, Claude schlägt Titel, Raum und Punkte vor ----------
+const isFoto = e => e.task_id === 'adhoc' && String(e.note || '').startsWith('foto');
+const myFoto = (id, me) => {
+  const e = entry(id);
+  if (!isFoto(e)) throw new Fail(400, 'Das ist keine Foto-Aufgabe');
+  if (e.member_id !== me.id) throw new Fail(403, 'Nur wer das Vorher-Foto gemacht hat, darf weitermachen');
+  if (e.status !== 'started') throw new Fail(409, 'Diese Foto-Aufgabe läuft nicht mehr');
+  return e;
+};
+on('POST', '/api/foto/start', 'member', ({ body, me }) => {
+  extrasAllowed(me);
+  const id = randomUUID(), iso = now();
+  savePhoto(id + '-v', body.photo, body.thumb);
+  insert('entries', { id, task_id: 'adhoc', title: 'Foto-Aufgabe', member_id: me.id, period: L.dKey(new Date()), slot: me.id, status: 'started', before_photo: id + '-v', before_at: iso, note: 'foto', points: 0, created_at: iso, created_by: me.id, helpers: [] });
+  emitEntry(id);
+  return { id };
+});
+/** Stand einer laufenden Foto-Aufgabe nachfragen, falls der Live-Kanal hängt (die App fragt alle paar Sekunden). */
+on('GET', '/api/foto/:id', 'member', ({ p, me }) => {
+  const e = entry(p.id);
+  if (!isFoto(e) || e.member_id !== me.id) throw new Fail(403, 'Das ist nicht deine Foto-Aufgabe');
+  return { entry: e };
+});
+/** Nachher-Foto. Der Eintrag läuft weiter, bis gespeichert wird. Claude schaut im Hintergrund drauf (ai.vorschlag). */
+on('POST', '/api/foto/:id/nachher', 'member', ({ p, body, me }) => {
+  const e = myFoto(p.id, me);
+  const wait = (+settings().min_minutes || 0) * 60e3 - (Date.now() - new Date(e.before_at));
+  if (wait > 0) throw new Fail(400, `So schnell? Noch ${Math.ceil(wait / 60e3)} Min. Erst machen, dann Foto!`);
+  const name = savePhoto(`${e.id}-n${Date.now().toString(36)}`, body.photo, body.thumb);
+  if (e.after_photo) delPhoto(e.after_photo);
+  patch('entries', e.id, { after_photo: name, after_at: now(), ai: { wartet: true } });
+  emitEntry(e.id);
+  fotoJetzt(e.id);
+});
+/**
+ * Speichern. Admins dürfen Titel, Raum und Punkte (1 bis 30) ändern, der Eintrag gilt dann als geprüft.
+ * Alle anderen bekommen Claudes Vorschlag (1 bis 5 Punkte), und die Admins prüfen ihn. Hat Claude nichts erkannt,
+ * beschreiben sie es selbst und bekommen die üblichen 2 Extra-Punkte, ebenfalls zur Prüfung.
+ */
+on('POST', '/api/foto/:id/fertig', 'member', ({ p, body, me }) => {
+  const e = myFoto(p.id, me), admin = me.role === 'admin', v = e.ai?.vorschlag;
+  if (!e.after_photo) throw new Fail(400, 'Erst das Nachher-Foto');
+  if (!v) throw new Fail(409, 'Claude schaut noch, einen Moment');
+  const ok = v.erkannt && v.titel;
+  const title = admin ? str(body.title, 120) || v.titel : ok ? v.titel : str(body.title, 120);
+  if (!title) throw new Fail(400, 'Was hast du gemacht?');
+  const points = admin ? int(body.points, 1, 30, v.punkte || 2) : ok ? int(v.punkte, 1, 5, 2) : 2;
+  const room = admin ? str(body.room, 40) || v.raum || 'Extra' : (ok && v.raum) || 'Extra';
+  const grund = admin ? 'Foto-Aufgabe, von einem Admin gespeichert' : ok ? `Foto-Aufgabe: Claudes Vorschlag „${v.titel}“, ${points} P. ${v.grund || ''}`.trim() : `Foto-Aufgabe: Claude hat nichts erkannt (${v.grund || 'ohne Grund'}). Selbst beschrieben, ${points} P.`;
+  patch('entries', e.id, { status: 'done', title, points, note: 'foto:' + room, review: admin ? 'ok' : null, ai: { at: now(), urteil: admin ? 'passt' : 'unklar', grund: grund.slice(0, 300), vorschlag: v } });
+  emitEntry(e.id);
+  if (v.kommentar && ok) fotoKommentar(e.id, v.kommentar, v.emoji);
+  if (!admin) notify(admins(), 'Foto-Aufgabe prüfen', `${me.name}: ${title} (+${points})`);
+  return { points, title };
+});
+/** Admins: Titel und Punkte einer Foto-Aufgabe beim Prüfen anpassen. */
+on('POST', '/api/foto/:id/anpassen', 'admin', ({ p, body, me }) => {
+  const e = entry(p.id);
+  if (!isFoto(e) || e.status !== 'done') throw new Fail(409, 'Das geht nur bei fertigen Foto-Aufgaben');
+  const title = str(body.title, 120) || e.title, points = int(body.points, 1, 30, e.points);
+  if (title === e.title && points === e.points) return;
+  patch('entries', e.id, { title, points });
+  addLog(me, `hat die Foto-Aufgabe von ${nameOf(e.member_id)} angepasst: „${title}“, ${points} P (vorher „${e.title}“, ${e.points} P)`, [{ t: 'entries', id: e.id, patch: { title: e.title, points: e.points } }]);
+  if (points !== e.points) notify(e.member_id, 'Foto-Aufgabe angepasst', `${title}: jetzt ${points} Punkte`);
+  emitEntry(e.id);
 });
 on('DELETE', '/api/entries/:id', 'member', ({ p, me }) => {
   const e = entry(p.id);

@@ -4,7 +4,7 @@
   import Icon from '../parts/Icon.svelte';
   import Ring from '../parts/Ring.svelte';
   import { S, G, mem, mName, taskOf } from '../lib/store.svelte.js';
-  import { start, finish, redo, cancel, join, dropEntry, redeem, decideHelper } from '../lib/act.js';
+  import { start, finish, redo, cancel, join, dropEntry, redeem, decideHelper, fotoAufgabe, fotoWeiter } from '../lib/act.js';
   import { open, toast } from '../lib/ui.svelte.js';
   import { roomOf } from '../lib/rooms.js';
   import Extra from '../sheets/Extra.svelte';
@@ -17,7 +17,8 @@
   const my = $derived(c.per[me.id]);
   const mins = iso => Math.max(0, Math.floor((S.now - new Date(iso)) / 60000));
   const hhmm = iso => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-  const roomName = e => (e.task_id === 'adhoc' ? 'Extra' : taskOf(e.task_id)?.room || 'Extra');
+  const isFoto = e => e.task_id === 'adhoc' && String(e.note || '').startsWith('foto');
+  const roomName = e => (e.task_id === 'adhoc' ? (String(e.note || '').startsWith('foto:') && e.note.slice(5)) || 'Extra' : taskOf(e.task_id)?.room || 'Extra');
   const ptsFor = e => (e.task_id === 'adhoc' ? e.points : L.ptsOf(taskOf(e.task_id))) + (e.fuer ? L.FUER_BONUS : 0);
   const locked = $derived(G.extrasLocked);
   const lockHint = () => toast(`Erst deine Dienste, dann Extras. Noch ${G.myOpen.length} offen.`);
@@ -87,6 +88,12 @@
     </div>
   </section>
 
+  <button class="foto-big" class:locked onclick={fotoAufgabe}>
+    <span class="fb-ic"><Icon name={locked ? 'lock' : 'camera'} size={26} /></span>
+    <span class="grow"><b>Foto-Aufgabe</b><small>{locked ? 'Erst deine Dienste, dann Extras' : 'Vorher-Foto, erledigen, Nachher-Foto. Claude erkennt, was du gemacht hast.'}</small></span>
+    <Icon name="chevron-right" size={18} />
+  </button>
+
   {#if !plan && my.bank > 0 && left > 0 && !my.frei}
     <button class="note c-brand" onclick={() => confirm(`${Math.min(my.bank, left)} Punkte vom Konto einlösen? Dann ist das Tagesziel geschafft.`) && redeem()}><Icon name="piggy-bank" size={17} /><span class="grow">{Math.min(my.bank, left)} Punkte vom Konto einlösen</span><Icon name="chevron-right" size={16} /></button>
   {/if}
@@ -112,8 +119,11 @@
       {#each running as e (e.id)}
         <div class="row" data-anchor={e.id}>
           {@render tile(roomName(e))}
-          <div class="grow"><b>{e.title}</b><small class="on">läuft seit {mins(e.before_at)} Min{e.helpers.length ? ` · mit ${[e.member_id, ...e.helpers].filter(x => x !== me.id).map(mName).join(', ')}` : ''}</small></div>
-          {#if e.member_id === me.id}
+          <div class="grow"><b>{e.title}</b><small class="on">{#if isFoto(e)}{e.ai?.vorschlag ? 'Claudes Vorschlag ist da' : e.ai?.wartet ? 'Claude schaut sich die Fotos an' : `läuft seit ${mins(e.before_at)} Min`}{:else}läuft seit {mins(e.before_at)} Min{e.helpers.length ? ` · mit ${[e.member_id, ...e.helpers].filter(x => x !== me.id).map(mName).join(', ')}` : ''}{/if}</small></div>
+          {#if e.member_id === me.id && isFoto(e)}
+            <button class="icb" onclick={() => cancel(e)} aria-label="Abbrechen"><Icon name="x" size={16} /></button>
+            <button class="btn ok sm" onclick={() => fotoWeiter(e)}><Icon name={e.after_photo ? 'wand-sparkles' : 'camera'} size={16} />Weiter</button>
+          {:else if e.member_id === me.id}
             <button class="icb" onclick={() => cancel(e)} aria-label="Abbrechen"><Icon name="x" size={16} /></button>
             <button class="btn ok sm" onclick={() => finish(e)}><Icon name="camera" size={16} />Fertig</button>
           {:else}

@@ -7,6 +7,12 @@
   import { toast, tryDo } from '../lib/ui.svelte.js';
   let { only = null, close } = $props();
   let note = $state(''), asking = $state(false), busy = $state(false);
+  // Foto-Aufgaben: Titel und Punkte kommen von Claude, Admins können sie hier anpassen
+  let fix = $state(null);
+  const isFoto = e => e?.task_id === 'adhoc' && String(e.note || '').startsWith('foto');
+  async function saveFix() {
+    if (await tryDo(() => post(`/foto/${cur.id}/anpassen`, { title: fix.title, points: fix.points }))) { toast('Angepasst.'); fix = null; }
+  }
   const cur = $derived(only ? [...S.entries, ...S.older].find(e => e.id === only && e.status === 'done') : G.queue[0]);
   const time = iso => new Date(iso).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -33,6 +39,20 @@
     {#if cur.review === 'ok'}<span class="chip c-ok"><Icon name="check" size={14} />Geprüft</span>{:else if cur.review === 'nach'}<span class="chip c-warn">Nachbessern</span>{/if}
   </div>
   <Pair entry={cur} />
+  {#if isFoto(cur)}
+    {#if fix}
+      <label class="f" for="rv-ft">Titel</label>
+      <input id="rv-ft" class="inp" bind:value={fix.title} maxlength="120" />
+      <div class="step">
+        <button class="btn sec sm" onclick={() => (fix.points = Math.max(1, fix.points - 1))} aria-label="weniger">−</button>
+        <b>+{fix.points}</b>
+        <button class="btn sec sm" onclick={() => (fix.points = Math.min(30, fix.points + 1))} aria-label="mehr">+</button>
+      </div>
+      <div class="quick" style="margin-bottom:10px"><button class="btn sec" onclick={() => (fix = null)}>Zurück</button><button class="btn" onclick={saveFix}><Icon name="check" size={16} />Übernehmen</button></div>
+    {:else}
+      <button class="link" style="margin:2px 0 8px" onclick={() => (fix = { title: cur.title, points: cur.points })}><Icon name="pencil" size={14} />Foto-Aufgabe: Titel oder Punkte ändern</button>
+    {/if}
+  {/if}
   {#if asking}
     <label class="f" for="rv-note">Was soll besser werden? (optional)</label>
     <!-- svelte-ignore a11y_autofocus -->

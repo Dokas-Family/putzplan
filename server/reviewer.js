@@ -243,6 +243,89 @@ export async function probe(id) {
   return { ...r, sekunden: Math.round((Date.now() - t0) / 1000) };
 }
 
+// ---------- Foto-Aufgabe: Claude erkennt, was gemacht wurde ----------
+const FOTO = `Jetzt schaust du dir eine Foto-Aufgabe an: Die Person hat ein Vorher-Foto gemacht, etwas erledigt und dann ein Nachher-Foto, ohne vorher zu sagen, was. Erkenne aus den beiden Fotos, was gemacht wurde.
+- "titel": kurz und konkret wie eine Aufgabe in der App, in der Vergangenheit, höchstens 60 Zeichen (z. B. „Schuhregal im Flur aufgeräumt“, „Spülmaschine ausgeräumt“).
+- "raum": genau einer aus der Liste der Räume, sonst „Extra“.
+- "punkte": 1 bis 5 nach Aufwand. Orientier dich an den Punkten der Aufgaben in der App (Liste unten): Kleinkram 1, normale Aufgabe 2 bis 3, richtig viel Arbeit 4 bis 5. Lieber knapp als großzügig, die Admins können noch erhöhen.
+- "kommentar": dein Kommentar unter dem Foto wie sonst auch, ein bis zwei Sätze, höchstens ein Emoji.
+- "erkannt": false, wenn man keine erledigte Arbeit erkennt (andere Stelle, zu dunkel, nichts verändert, kein Vorher-Nachher). Dann "titel" leer, "punkte" 0, und im "kommentar" freundlich, was fürs nächste Foto hilft.
+- "grund": ein sachlicher Satz für die Admins, warum dieser Titel und diese Punkte.`;
+const fotoSchema = rooms => ({
+  type: 'object',
+  properties: {
+    erkannt: { type: 'boolean' },
+    titel: { type: 'string' },
+    raum: { type: 'string', enum: rooms },
+    punkte: { type: 'integer' },
+    kommentar: { type: 'string' },
+    emoji: { type: 'string', enum: [...L.REACTS, ''] },
+    grund: { type: 'string' },
+  },
+  required: ['erkannt', 'titel', 'raum', 'punkte', 'kommentar', 'emoji', 'grund'],
+  additionalProperties: false,
+});
+/** Räume, die es in der App gibt (für den Vorschlag). */
+export const fotoRooms = () => [...new Set([...q.all('select distinct room from tasks where room is not null').map(r => r.room), ...Object.keys(settings().rooms || {}), 'Extra'].filter(Boolean))];
+/**
+ * Vorschlag für eine Foto-Aufgabe: Titel, Raum, Punkte und ein Kommentar. Der Eintrag läuft noch (status
+ * „started“) und hat schon beide Fotos. Ohne Zugang zu Claude oder über dem Tageslimit: null.
+ */
+export async function fotoVorschlag(id) {
+  const e = out('entries', row('entries', id));
+  if (!reviewerReady() || !e || !hasPhotos(e) || countToday() >= PER_DAY) return null;
+  bump();
+  const rooms = fotoRooms();
+  if (FAKE) return { erkannt: true, titel: 'Probe: Flur aufgeräumt', raum: rooms[0], punkte: 3, kommentar: 'Probe: sieht gut aus!', emoji: '👏', grund: 'Probe-Antwort' };
+  const tasks = q.all('select title, room, points, minutes from tasks where active = 1 order by room limit 80').map(t => `- ${t.title} (${t.room || 'Extra'}, ${t.points ?? '?'} P, ~${t.minutes} Min)`);
+  const r = await ask(`${PERSONA}\n\n${FOTO}\n\n${EXAMPLES}`, [
+    { type: 'text', text: context(e) },
+    { type: 'text', text: `Räume in der App: ${rooms.join(', ')}\n\nAufgaben in der App mit ihren Punkten:\n${tasks.join('\n')}` },
+    ...(await media(e)),
+    { type: 'text', text: 'Was wurde hier gemacht? Gib deinen Vorschlag.' },
+  ], fotoSchema(rooms));
+  if (!r) return { erkannt: false, titel: '', raum: 'Extra', punkte: 0, kommentar: '', emoji: '', grund: 'Claude wollte dazu nichts sagen' };
+  return {
+    erkannt: !!r.erkannt && !!String(r.titel || '').trim(),
+    titel: String(r.titel || '').trim().slice(0, 80),
+    raum: rooms.includes(r.raum) ? r.raum : 'Extra',
+    punkte: Math.min(5, Math.max(r.erkannt ? 1 : 0, Math.round(+r.punkte || 0))),
+    kommentar: String(r.kommentar || '').trim().slice(0, 400),
+    emoji: L.REACTS.includes(r.emoji) ? r.emoji : '',
+    grund: String(r.grund || '').trim().slice(0, 200),
+  };
+}
+/**
+ * Nach dem Nachher-Foto: Claude schaut im Hintergrund drauf und legt den Vorschlag am Eintrag ab (ai.vorschlag).
+ * Die App bekommt ihn über den Live-Kanal. Ohne Claude kommt sofort ein leerer Vorschlag, dann tippt man selbst.
+ */
+export function fotoJetzt(id) {
+  const put = v => {
+    const e = row('entries', id);
+    if (!e || e.status !== 'started') return;
+    patch('entries', id, { ai: { vorschlag: v } });
+    emit('entries', row('entries', id));
+  };
+  const leer = grund => ({ erkannt: false, titel: '', raum: 'Extra', punkte: 0, kommentar: '', emoji: '', grund, ohne: true });
+  if (!reviewerReady()) return put(leer('Claude ist nicht eingerichtet'));
+  run(async () => {
+    let v = null;
+    try { v = await fotoVorschlag(id); } catch (err) { logError('Claude Foto-Aufgabe', err); }
+    put(v || leer('Claude ist gerade nicht erreichbar'));
+  });
+}
+/** Claudes Kommentar (und Reaktion) unter eine fertige Foto-Aufgabe setzen. */
+export function fotoKommentar(id, text, emoji) {
+  const e = out('entries', row('entries', id));
+  if (!e) return;
+  if (text) say(e, text);
+  if (L.REACTS.includes(emoji)) {
+    const rid = randomUUID();
+    insert('reactions', { id: rid, entry_id: e.id, member_id: L.SYSTEM.id, emoji, created_at: now() });
+    emit('reactions', row('reactions', rid));
+  }
+}
+
 // ---------- In den Kommentaren antworten ----------
 /** Auf einen Kommentar antworten. optional: Claude wurde nicht direkt angesprochen und darf auch schweigen. */
 export async function answer(cid, { optional = false } = {}) {

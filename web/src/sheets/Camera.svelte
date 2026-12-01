@@ -5,7 +5,7 @@
   import Icon from '../parts/Icon.svelte';
   import { G } from '../lib/store.svelte.js';
   import { toast } from '../lib/ui.svelte.js';
-  let { label, kind = 'before', close } = $props();
+  let { label, kind = 'before', noVideo = false, close } = $props();
   let video = $state(), stream = $state.raw(null), error = $state(''), shot = $state.raw(null);
   let mode = $state('foto'), rec = $state.raw(null), secs = $state(0), torch = $state(false), torchOk = $state(false);
   let facing = 'environment', fakeTimer;
@@ -13,7 +13,8 @@
   const two = n => String(n).padStart(2, '0');
   const TYPES = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
   const videoType = () => (typeof MediaRecorder === 'undefined' ? null : TYPES.find(t => MediaRecorder.isTypeSupported(t)) || null);
-  const canVideo = !!videoType() && kind !== 'beweis'; // Nachweis für Claude: nur Foto
+  // svelte-ignore state_referenced_locally
+  const canVideo = !!videoType() && kind !== 'beweis' && !noVideo; // Nachweis für Claude und Foto-Aufgabe: nur Foto
   const TAG = { before: 'VORHER', after: 'NACHHER', beweis: 'NACHWEIS' };
 
   async function start() {

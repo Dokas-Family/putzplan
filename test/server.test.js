@@ -672,3 +672,55 @@ test('www leitet auf die Hauptadresse um, die Version ist abfragbar', async () =
   assert.equal(h.ok, true);
   assert.equal(typeof h.version, 'string');
 });
+
+test('Foto-Aufgabe: Vorher, Nachher, Claude schlägt vor, Mitglieder zur Prüfung, Admins dürfen ändern', async () => {
+  await admin.put('/api/settings', { ...(await admin.get('/api/state')).settings, min_minutes: 0, extras_sperre: false });
+  const vorschlag = async id => { for (let i = 0; i < 50; i++) { const r = db.prepare('select ai from entries where id = ?').get(id); const ai = r?.ai && JSON.parse(r.ai); if (ai?.vorschlag) return ai.vorschlag; await wait(50); } };
+  // Mitglied: Claudes Vorschlag gilt, Titel und Punkte lassen sich nicht ändern, Admins prüfen
+  let r = await mia.post('/api/foto/start', photo);
+  assert.equal(r.status, 200);
+  const id = r.id;
+  assert.equal(entryOf(r).status, 'started');
+  assert.equal((await mia.post(`/api/entries/${id}/finish`, photo)).status, 400, 'nicht über den normalen Weg');
+  assert.equal((await lily.post(`/api/foto/${id}/nachher`, photo)).status, 403, 'nur wer angefangen hat');
+  assert.equal((await mia.post(`/api/foto/${id}/nachher`, photo)).status, 200);
+  const v = await vorschlag(id);
+  assert.equal(v.erkannt, true);
+  assert.equal((await mia.get(`/api/foto/${id}`)).entry.ai.vorschlag.titel, v.titel, 'nachfragen geht');
+  assert.equal((await lily.get(`/api/foto/${id}`)).status, 403, 'nur die eigene');
+  r = await mia.post(`/api/foto/${id}/fertig`, { title: 'Ganzes Haus geputzt', points: 30 });
+  assert.equal(r.status, 200);
+  assert.equal(r.title, v.titel, 'Titel von Claude');
+  assert.equal(r.points, 3, 'Punkte von Claude, nicht selbst gewählt');
+  let e = db.prepare('select * from entries where id = ?').get(id);
+  assert.equal(e.status, 'done');
+  assert.equal(e.review, null, 'Admins prüfen');
+  assert.match(e.note, /^foto:/);
+  assert.ok(db.prepare("select id from reactions where entry_id = ? and member_id = 'claude' and text is not null").get(id), 'Claude kommentiert');
+  // Admins passen beim Prüfen an, Mitglieder nicht
+  assert.equal((await mia.post(`/api/foto/${id}/anpassen`, { title: 'x', points: 9 })).status, 403);
+  r = await admin.post(`/api/foto/${id}/anpassen`, { title: 'Flur und Treppe gewischt', points: 4 });
+  assert.equal(r.status, 200);
+  e = db.prepare('select * from entries where id = ?').get(id);
+  assert.equal(e.title, 'Flur und Treppe gewischt');
+  assert.equal(e.points, 4);
+  assert.ok(logOf(r)?.can_undo, 'steht rückgängig machbar im Protokoll');
+  // Admin: darf Titel und Punkte vor dem Speichern ändern, ist danach geprüft
+  r = await admin.post('/api/foto/start', photo);
+  assert.equal(r.status, 200, JSON.stringify(r));
+  const aid = r.id;
+  await admin.post(`/api/foto/${aid}/nachher`, photo);
+  await vorschlag(aid);
+  r = await admin.post(`/api/foto/${aid}/fertig`, { title: 'Garage ausgemistet', points: 12, room: 'Garage' });
+  assert.equal(r.points, 12);
+  e = db.prepare('select * from entries where id = ?').get(aid);
+  assert.equal(e.title, 'Garage ausgemistet');
+  assert.equal(e.review, 'ok');
+  assert.equal(e.note, 'foto:Garage');
+  // Abbrechen: der Eintrag verschwindet, die Fotos auch
+  r = await mia.post('/api/foto/start', photo);
+  assert.equal((await mia.post(`/api/entries/${r.id}/cancel`)).status, 200);
+  e = db.prepare('select * from entries where id = ?').get(r.id);
+  assert.equal(e.status, 'rejected');
+  assert.equal(e.before_photo, null);
+});
