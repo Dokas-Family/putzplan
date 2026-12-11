@@ -1,12 +1,12 @@
 // Alle Anfragen der App. Jede Regel (wer darf was, wie viele Punkte) wird hier geprüft, nicht im Handy.
 import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { q, row, out, insert, patch, save, remove, settings, getMeta, setMeta, inviteCode, newCode, savePhoto, delPhoto, delVideo, logicState, since40, lastBackup, tageMap, PFLICHT_AB } from './db.js';
-import { on, Fail, now, logCtx, emit, emitDel, emitAll, emitSettings, emitSay, restoreRow, hashPin, checkPin, pinGuard, startSession, endSession, openStream, dropStreams, STREAM, VERSION } from './core.js';
+import { on, match, Fail, now, logCtx, emit, emitDel, emitAll, emitSettings, emitSay, restoreRow, hashPin, checkPin, pinGuard, startSession, endSession, openStream, dropStreams, STREAM, VERSION } from './core.js';
 import { notify, publicKey } from './push.js';
 import { ensurePlan, initPlan, takeBack, freeUp, tell, fixDays } from './plan.js';
 import { soon, reviewNow, reviewerReady, heard, fotoJetzt, fotoKommentar } from './reviewer.js';
 import { antraegeFor, chatLast, chatReady } from './chat.js';
-import { vorschlagen, wennAngenommen } from './abstimmung.js';
+import { vorschlagen, wennAngenommen, stand } from './abstimmung.js';
 import * as L from '../shared/logic.js';
 
 // ---------- Helfer ----------
@@ -27,6 +27,23 @@ function addLog(me, text, undo) {
   const r = q.run('insert into log (at, member_id, text, undo) values (?, ?, ?, ?)', now(), me.id, text + logCtx.suffix, undo ? JSON.stringify(undo) : null);
   emit('log', row('log', Number(r.lastInsertRowid)), { adminOnly: true });
 }
+/**
+ * Admins unter Aufsicht (Felix, 11.12.2026, für Mia): Was ihnen selbst nützt, gilt erst, wenn ein anderer Admin
+ * zustimmt (Freigabe): eigene Dienste abgeben oder streichen, sich selbst Punkte geben oder Aufgaben mit Punkten
+ * zuweisen, Punkte erhöhen, andere aus Teams nehmen, Abmahnungen gegen sich zurücknehmen, ändern, was Claude über die
+ * Familie weiß, und Zurücknehmen im Protokoll. Gleich, ob in der App oder über Claude: Im Chat handelt Claude mit
+ * ihren Rechten. Die Anfrage wird gespeichert und nach dem Ja genau so ausgeführt.
+ */
+const aufsicht = me => !!me?.aufsicht && me.role === 'admin';
+const freigabe = (me, method, path, body, text) => vorschlagen(me, { art: 'aufsicht', member_id: me.id, text, daten: { method, path, body }, freigabe: true });
+wennAngenommen('aufsicht', ({ method, path, body }, wer, a) => {
+  const r = match(method, path);
+  if (!r) throw new Fail(409, 'Das gibt es so nicht mehr');
+  const alt = logCtx.suffix, ja = stand(a).ja.map(nameOf).join(' und ');
+  logCtx.suffix = ` · freigegeben von ${ja || 'einem Admin'}`;
+  try { r.fn({ p: r.p, body: body || {}, me: { ...wer, aufsicht: 0 }, url: new URL('http://x' + path), req: null, res: null, sess: null }); }
+  finally { logCtx.suffix = alt; }
+});
 const picker = () => q.all('select id, name, emoji, pin_hash from members where active = 1 order by sort, name').map(m => ({ id: m.id, name: m.name, emoji: m.emoji, has_pin: !!m.pin_hash }));
 /** Offene Dienste einer Person (zugeteilt, noch nicht erledigt). */
 const openDuties = id => q.all("select * from entries where member_id = ? and status in ('todo', 'started')", id).map(r => out('entries', r)).filter(L.isDuty);
@@ -236,6 +253,7 @@ on('POST', '/api/entries/:id/remove-helper', 'member', ({ p, body, me }) => {
   if (!owner && !self && !admin) throw new Fail(403, 'Das darf nur, wer die Aufgabe angefangen hat');
   if (!admin && e.status === 'done' && Date.now() - new Date(e.after_at) > 24 * 3600e3) throw new Fail(409, 'Das geht nur bis 24 Stunden nach dem Abhaken. Frag einen Admin.');
   if (!['started', 'done'].includes(e.status)) throw new Fail(409, 'Hier gibt es kein Team mehr');
+  if (aufsicht(me) && !self && e.status === 'done') return freigabe(me, 'POST', `/api/entries/${e.id}/remove-helper`, { member_id: who }, `${me.name} nimmt ${nameOf(who)} aus „${e.title}“ von ${nameOf(e.member_id)} (${e.period}) heraus, die Punkte teilen sich dann neu`);
   patch('entries', e.id, { helpers: e.helpers.filter(x => x !== who) });
   if (!self) notify(who, 'Aus dem Team genommen', `${me.name} hat dich bei „${e.title}“ herausgenommen`);
   addLog(me, self ? `war bei „${e.title}“ von ${nameOf(e.member_id)} doch nicht dabei und ist ausgetreten` : `hat ${nameOf(who)} aus „${e.title}“ herausgenommen`, [{ t: 'entries', id: e.id, patch: { helpers: e.helpers } }]);
@@ -268,6 +286,7 @@ on('POST', '/api/entries/adhoc', 'member', ({ body, me }) => {
   } else if (kind === 'extra') extrasAllowed(me);
   else throw new Fail(400, 'Unbekannte Art');
   if (!title) throw new Fail(400, 'Was ist zu tun?');
+  if (kind === 'assign' && aufsicht(me) && who === me.id) return freigabe(me, 'POST', '/api/entries/adhoc', body, `${me.name} gibt sich selbst „${title}“ für ${points} P`);
   insert('entries', { id, task_id: 'adhoc', title, member_id: who, period: L.dKey(new Date()), slot: who, status: 'todo', points, note, created_at: iso, created_by: me.id, helpers: [] });
   if (who !== me.id) notify(who, 'Neue Aufgabe für dich', title);
   if (kind === 'assign') addLog(me, `hat ${nameOf(who)} „${title}“ zugewiesen`, [{ t: 'entries', id, del: true, only: { status: 'todo' } }]);
@@ -334,6 +353,7 @@ on('POST', '/api/foto/:id/anpassen', 'admin', ({ p, body, me }) => {
   if (!isFoto(e) || e.status !== 'done') throw new Fail(409, 'Das geht nur bei fertigen Foto-Aufgaben');
   const title = str(body.title, 120) || e.title, points = int(body.points, 1, 30, e.points);
   if (title === e.title && points === e.points) return;
+  if (aufsicht(me) && L.involved(e, me.id) && points > e.points) return freigabe(me, 'POST', `/api/foto/${e.id}/anpassen`, { title, points }, `${me.name} setzt die eigene Foto-Aufgabe „${e.title}“ von ${e.points} auf ${points} P`);
   patch('entries', e.id, { title, points });
   addLog(me, `hat die Foto-Aufgabe von ${nameOf(e.member_id)} angepasst: „${title}“, ${points} P (vorher „${e.title}“, ${e.points} P)`, [{ t: 'entries', id: e.id, patch: { title: e.title, points: e.points } }]);
   if (points !== e.points) notify(e.member_id, 'Foto-Aufgabe angepasst', `${title}: jetzt ${points} Punkte`);
@@ -343,6 +363,7 @@ on('DELETE', '/api/entries/:id', 'member', ({ p, me }) => {
   const e = entry(p.id);
   if (e.status !== 'todo') throw new Fail(409, 'Lässt sich nicht mehr löschen');
   if (me.role !== 'admin' && e.created_by !== me.id) throw new Fail(403, 'Das hat dir jemand anders eingetragen');
+  if (aufsicht(me) && e.member_id === me.id && (L.isDuty(e) || e.created_by !== me.id)) return freigabe(me, 'DELETE', `/api/entries/${e.id}`, {}, `${me.name} streicht den eigenen Dienst „${e.title}“ (${e.period})`);
   remove('entries', e.id);
   emitDel('entries', e.id);
 });
@@ -469,6 +490,7 @@ on('PUT', '/api/tasks/:id', 'member', ({ p, body, me }) => {
     insert('tasks', { id: p.id, ...f, active: false, proposed_by: me.id });
     notify(admins(), 'Neuer Vorschlag', `${me.name}: ${f.title}`);
   } else {
+    if (aufsicht(me) && old && f.points > old.points) return freigabe(me, 'PUT', `/api/tasks/${p.id}`, body, `${me.name} setzt „${old.title}“ von ${old.points} auf ${f.points} P`);
     save('tasks', { id: p.id, ...f, proposed_by: old?.proposed_by && !f.active ? old.proposed_by : null });
     if (old && f.active && !old.active) einmalNeu({ ...f, id: p.id });
     const was = old ? taskDiff(old, f) : `${f.room}, ${L.FREQ[f.freq]}, ${f.minutes} Min, ${f.points} P, ${f.pflicht ? 'Dienst' : 'Extra'}${f.leicht ? ', auch für Kinder' : ''}`;
@@ -531,6 +553,7 @@ on('POST', '/api/entries/reward', 'admin', ({ body, me }) => {
     if (!reason) throw new Fail(400, 'Bitte einen Grund angeben');
     const n = int(body.points, 1, 50, kind === 'bonus' ? 5 : 3);
     points = kind === 'bonus' ? n : -n;
+    if (kind === 'bonus' && aufsicht(me) && m.id === me.id) return freigabe(me, 'POST', '/api/entries/reward', body, `${me.name} bekommt +${n} P: „${reason}“`);
     notify(m.id, kind === 'bonus' ? 'Belohnung!' : 'Abmahnung', kind === 'bonus' ? `+${n} Punkte: ${reason}` : `${reason} (−${n} Punkte)`);
     text = kind === 'bonus' ? `hat ${m.name} belohnt: +${n} P „${reason}“` : `hat ${m.name} abgemahnt: −${n} P „${reason}“`;
   } else throw new Fail(400, 'Unbekannte Art');
@@ -604,6 +627,7 @@ on('POST', '/api/gesund', 'member', ({ body, me }) => {
 /** Admins: was Claude über die Familie wissen soll (Arbeitszeiten, Schule, wer geschont werden soll). Nur für Admins sichtbar. */
 on('PUT', '/api/claude-infos', 'admin', ({ body, me }) => {
   const text = String(body.text ?? '').trim().slice(0, 3000);
+  if (aufsicht(me)) return freigabe(me, 'PUT', '/api/claude-infos', { text }, `${me.name} ändert, was Claude über die Familie weiß. Neu: „${text.slice(0, 400)}${text.length > 400 ? ' …' : ''}“`);
   setMeta('claude_infos', text);
   addLog(me, `hat geändert, was Claude über die Familie weiß. Neu: „${text.slice(0, 600)}${text.length > 600 ? ' …' : ''}“`);
   return { claude_infos: text };
@@ -623,6 +647,7 @@ on('POST', '/api/entries/:id/reassign', 'admin', ({ p, body, me }) => {
   if (!m.active) throw new Fail(400, 'Diese Person ist pausiert');
   if (m.id === e.member_id) return;
   checkBereich(m, e.task_id);
+  if (aufsicht(me) && e.member_id === me.id) return freigabe(me, 'POST', `/api/entries/${e.id}/reassign`, { member_id: m.id }, `${me.name} gibt den eigenen Dienst „${e.title}“ an ${m.name} ab`);
   patch('entries', e.id, { member_id: m.id, slot: e.task_id === 'adhoc' ? m.id : e.slot });
   if (m.id !== me.id) notify(m.id, 'Neuer Dienst für dich', e.title);
   addLog(me, `hat „${e.title}“ von ${nameOf(e.member_id)} an ${m.name} gegeben`, [{ t: 'entries', id: e.id, patch: { member_id: e.member_id, slot: e.slot }, only: { status: 'todo' } }]);
@@ -640,6 +665,7 @@ on('POST', '/api/plan/redo', 'admin', ({ me }) => {
 on('POST', '/api/entries/:id/revoke', 'admin', ({ p, me }) => {
   const e = entry(p.id);
   if (!['bonus', 'warn', 'frei'].includes(e.task_id) || e.status !== 'done') throw new Fail(409, 'Lässt sich nicht zurücknehmen');
+  if (aufsicht(me) && e.member_id === me.id && e.task_id === 'warn') return freigabe(me, 'POST', `/api/entries/${e.id}/revoke`, {}, `${me.name} nimmt die eigene Abmahnung „${e.title}“ zurück`);
   patch('entries', e.id, { status: 'rejected' });
   addLog(me, `hat „${e.title}“ für ${nameOf(e.member_id)} zurückgenommen`, [{ t: 'entries', id: e.id, patch: { status: 'done' } }]);
   emitEntry(e.id);
@@ -665,9 +691,9 @@ on('POST', '/api/announce', 'admin', ({ body, me }) => {
 
 // ---------- Admin: Familie, Regeln, Einladung, Protokoll ----------
 /** Was an einer Person zu den Regeln gehört und nur per Abstimmung aller Admins geändert wird. */
-const PERSON_REGEL = { role: 'Rolle', active: 'aktiv', w_weekday: 'Pensum Mo–Fr', w_weekend: 'Pensum Wochenende', ziel_min: 'eigenes Mindestziel', away_from: 'abwesend ab', away_to: 'abwesend bis' };
+const PERSON_REGEL = { role: 'Rolle', active: 'aktiv', w_weekday: 'Pensum Mo–Fr', w_weekend: 'Pensum Wochenende', ziel_min: 'eigenes Mindestziel', away_from: 'abwesend ab', away_to: 'abwesend bis', aufsicht: 'Admin unter Aufsicht' };
 const norm = v => (v === true ? 1 : v === false ? 0 : v ?? null);
-const wertText = (k, v) => (k === 'role' ? L.ROLES[v] || v : k === 'active' ? (norm(v) ? 'ja' : 'nein (pausiert)') : v == null || v === '' ? 'keins' : typeof v === 'number' ? String(v).replace('.', ',') : String(v));
+const wertText = (k, v) => (k === 'role' ? L.ROLES[v] || v : k === 'active' ? (norm(v) ? 'ja' : 'nein (pausiert)') : k === 'aufsicht' ? (norm(v) ? 'ja' : 'nein') : v == null || v === '' ? 'keins' : typeof v === 'number' ? String(v).replace('.', ',') : String(v));
 const personText = (old, ch) => Object.entries(ch).map(([k, v]) => `${PERSON_REGEL[k] || k} ${wertText(k, old?.[k])} → ${wertText(k, v)}`).join(', ');
 const lastAdmin = (id, f) => f.role !== 'admin' || f.active === false || f.active === 0 ? !q.get("select id from members where role = 'admin' and active = 1 and id <> ?", id) : false;
 on('PUT', '/api/members/:id', 'admin', ({ p, body, me }) => {
@@ -678,7 +704,7 @@ on('PUT', '/api/members/:id', 'admin', ({ p, body, me }) => {
     w_weekday: num(body.w_weekday, 0, 3, 1), w_weekend: num(body.w_weekend, 0, 3, 1), waschtag: int(body.waschtag, 1, 7, null),
     active: body.active !== false, titel: ['k', 'q'].includes(body.titel) ? body.titel : null,
     away_from: isDate(body.away_from) && isDate(body.away_to) ? body.away_from : null, away_to: isDate(body.away_from) && isDate(body.away_to) ? body.away_to : null,
-    ziel_min: int(body.ziel_min, 0, 50, null),
+    ziel_min: int(body.ziel_min, 0, 50, null), aufsicht: body.aufsicht === undefined ? !!old?.aufsicht : !!body.aufsicht,
   };
   if (!f.name) throw new Fail(400, 'Der Name fehlt');
   if (!old) {
@@ -808,11 +834,12 @@ function brauchtAbstimmung(op) {
   if (op.t === 'antraege') return next.kind === 'abstimmung' || cur?.kind === 'abstimmung';
   return false;
 }
-on('POST', '/api/log/:id/undo', 'admin', ({ p }) => {
+on('POST', '/api/log/:id/undo', 'admin', ({ p, me }) => {
   const l = need('log', +p.id);
   if (!l.undo || l.undone) throw new Fail(409, 'Lässt sich nicht (mehr) zurücknehmen');
   const ops = JSON.parse(l.undo);
   if (ops.some(brauchtAbstimmung)) throw new Fail(409, 'Freie Tage, Krankmeldungen, Pensum und Rollen gelten nur, wenn alle Admins zustimmen. Bitte neu beantragen, dann wird abgestimmt.');
+  if (aufsicht(me)) return freigabe(me, 'POST', `/api/log/${l.id}/undo`, {}, `${me.name} nimmt im Protokoll zurück: „${nameOf(l.member_id)} ${l.text.slice(0, 240)}“`);
   for (const op of ops) {
     if (op.restore) continue; // ganze alte Zeile zurückschreiben (Änderungen von Claude an der Datenbank)
     const cur = row(op.t, op.id);

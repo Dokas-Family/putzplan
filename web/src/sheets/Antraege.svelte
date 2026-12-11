@@ -11,6 +11,10 @@
   const done = $derived(S.antraege.filter(a => a.status !== 'offen').slice(0, 5));
   const KIND = { bonus: 'Bonus', frei: 'Freier Tag', sonstiges: 'Sonstiges', meldung: 'Meldung von Claude', abstimmung: 'Abstimmung, alle Admins müssen zustimmen' };
   const admins = $derived(S.members.filter(m => m.role === 'admin' && m.active));
+  // Freigabe (Admin unter Aufsicht): ein anderer Admin reicht, die Person selbst stimmt nicht mit
+  const fg = a => !!a.vorschlag?.freigabe;
+  const waehler = a => (fg(a) ? admins.filter(m => m.id !== a.by && m.id !== a.member_id) : admins);
+  const darf = a => waehler(a).some(m => m.id === S.meId);
   const stimme = (a, id) => (a.stimmen && id in a.stimmen ? a.stimmen[id] : null);
   const what = a => (a.kind === 'abstimmung' ? a.reason : a.kind === 'bonus' ? `+${a.points} Punkte` : a.kind === 'frei' ? `frei am ${new Date(a.day + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' })}` : a.kind === 'meldung' ? 'Mogelversuch?' : 'Sonstiges');
   async function seen(a) {
@@ -25,7 +29,7 @@
     let r;
     if (await tryDo(async () => { r = await post(`/antraege/${a.id}/decide`, { accept, note }); })) {
       const st = r?.antrag?.status;
-      toast(a.kind !== 'abstimmung' ? (accept ? 'Angenommen' : 'Abgelehnt') : st === 'angenommen' ? 'Alle sind dafür, gilt ab jetzt' : st === 'abgelehnt' ? 'Abgelehnt' : 'Deine Stimme zählt, die anderen fehlen noch');
+      toast(a.kind !== 'abstimmung' ? (accept ? 'Angenommen' : 'Abgelehnt') : st === 'angenommen' ? (fg(a) ? 'Freigegeben, gilt ab jetzt' : 'Alle sind dafür, gilt ab jetzt') : st === 'abgelehnt' ? 'Abgelehnt' : 'Deine Stimme zählt, die anderen fehlen noch');
     }
     if (!G.openAntraege.length) close();
   }
@@ -40,12 +44,12 @@
       <span class="ava sm">{mem(a.member_id)?.emoji || '🙂'}</span>
       <div class="grow">
         <b>{a.kind === 'abstimmung' ? what(a) : `${mName(a.member_id)}: ${what(a)}`}</b>
-        <small>{KIND[a.kind]} · {a.kind === 'abstimmung' ? `von ${mName(a.by)} · ` : a.kind === 'meldung' ? `im Chat mit ${mName(a.by)} · ` : a.by && a.by !== a.member_id ? `beantragt von ${mName(a.by)} · ` : ''}{new Date(a.created_at).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</small>
+        <small>{fg(a) ? 'Freigabe, ein anderer Admin reicht' : KIND[a.kind]} · {a.kind === 'abstimmung' ? `von ${mName(a.by)} · ` : a.kind === 'meldung' ? `im Chat mit ${mName(a.by)} · ` : a.by && a.by !== a.member_id ? `beantragt von ${mName(a.by)} · ` : ''}{new Date(a.created_at).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</small>
       </div>
     </div>
     {#if a.kind === 'abstimmung'}
       <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px">
-        {#each admins as m (m.id)}
+        {#each waehler(a) as m (m.id)}
           {@const v = stimme(a, m.id)}
           <span class="chip {v === true ? 'c-ok' : v === false ? 'c-bad' : ''}"><Icon name={v === true ? 'thumbs-up' : v === false ? 'thumbs-down' : 'hourglass'} size={14} />{m.name}</span>
         {/each}
@@ -63,13 +67,15 @@
       <small class="late">Ohne Beweisfoto</small>
     {/if}
     {#if a.kind === 'abstimmung'}
-      {#if stimme(a, S.meId) === null}
+      {#if !darf(a)}
+        <p class="hint" style="margin:8px 0 0">Darüber entscheiden die anderen Admins. Bis dahin bleibt alles, wie es ist.</p>
+      {:else if stimme(a, S.meId) === null}
         <div class="row" style="margin-top:10px;gap:8px">
           <button class="btn sec grow" onclick={() => decide(a, false)}><Icon name="thumbs-down" size={16} />Dagegen</button>
           <button class="btn ok grow" onclick={() => decide(a, true)}><Icon name="thumbs-up" size={16} />Zustimmen</button>
         </div>
       {:else}
-        <p class="hint" style="margin:8px 0 0">Du hast {stimme(a, S.meId) ? 'zugestimmt' : 'dagegen gestimmt'}. Es gilt erst, wenn alle Admins zugestimmt haben.</p>
+        <p class="hint" style="margin:8px 0 0">Du hast {stimme(a, S.meId) ? 'zugestimmt' : 'dagegen gestimmt'}. {fg(a) ? '' : 'Es gilt erst, wenn alle Admins zugestimmt haben.'}</p>
       {/if}
     {:else if a.kind === 'meldung'}
       <p class="hint" style="margin:8px 0 0">Die Person sieht diese Meldung nicht. Den ganzen Chat findest du unter Claude › Alle Chats.</p>
@@ -87,6 +93,6 @@
 {#if done.length}
   <h2 style="margin-top:14px">Zuletzt entschieden</h2>
   {#each done as a (a.id)}
-    <p class="sub">{a.status === 'angenommen' ? '✅' : a.status === 'erledigt' ? '👀' : '❌'} {a.kind === 'abstimmung' ? `Abstimmung: ${a.reason}` : `${mName(a.member_id)}: ${what(a)} · ${a.reason}`}{a.kind === 'abstimmung' ? '' : a.decided_by ? ` (${mName(a.decided_by)})` : ''}</p>
+    <p class="sub">{a.status === 'angenommen' ? '✅' : a.status === 'erledigt' ? '👀' : '❌'} {a.kind === 'abstimmung' ? `${fg(a) ? 'Freigabe' : 'Abstimmung'}: ${a.reason}` : `${mName(a.member_id)}: ${what(a)} · ${a.reason}`}{a.kind === 'abstimmung' ? '' : a.decided_by ? ` (${mName(a.decided_by)})` : ''}</p>
   {/each}
 {/if}

@@ -32,7 +32,7 @@ const costOf = u => (((u?.input_tokens || 0) * PRICE.in + (u?.cache_creation_inp
 const monthStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).toISOString(); };
 const dayStart = () => new Date(new Date().setHours(0, 0, 0, 0)).toISOString();
 export const spent = id => q.get('select coalesce(sum(cost), 0) as s from chat where member_id = ? and created_at >= ?', id, monthStart()).s;
-const overLimit = me => me.role !== 'admin' && spent(me.id) >= LIMIT_EUR;
+const overLimit = me => me.role !== 'admin' && !me.aufsicht && spent(me.id) >= LIMIT_EUR;
 
 // ---------- Kleine Helfer ----------
 const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
@@ -46,8 +46,14 @@ const ROLE = { admin: 'Admin', mitglied: 'Erwachsen', kind: 'Kind' };
 const isAdmin = me => me?.role === 'admin';
 /** Claude als handelnde Person mit allen Rechten (steht so im Protokoll). */
 const CLAUDE = { id: L.SYSTEM.id, name: 'Claude', role: 'admin', active: 1 };
-/** Wer handelt: Admins selbst (dann steht ihr Name im Protokoll), bei allen anderen Claude mit vollen Rechten. */
-const actor = me => (isAdmin(me) ? me : CLAUDE);
+/**
+ * Admins unter Aufsicht (Felix, 11.12.2026, für Mia): Im Chat behandelt Claude sie wie alle, die nicht Admin sind
+ * (Schutz gegen Mogeln), siehe reply(). Handelt Claude für sie, dann mit ihren echten Rechten: Was ihr selbst nützt,
+ * fragt die App dann bei einem anderen Admin an (Freigabe, server/api.js).
+ */
+const echt = me => row('members', me.id);
+/** Wer handelt: Admins selbst (dann steht ihr Name im Protokoll), unter Aufsicht die Person selbst, sonst Claude mit vollen Rechten. */
+const actor = me => (me.aufsicht ? echt(me) : isAdmin(me) ? me : CLAUDE);
 /** Nur im Chat mit Admins (Punkte vergeben, Regeln, Neustart): Schutz gegen Mogeln. */
 function adminChat(me, what) {
   if (!isAdmin(me)) throw new Fail(403, `${what} geht nur im Chat mit Dorina oder Felix. Hier: kleiner Bonus mit Beweis (bonus_geben) oder ein Antrag an die Admins.`);
@@ -67,7 +73,10 @@ function call(as, method, path, body = {}) {
   const r = match(method, path);
   if (!r) throw new Error('Unbekannte Adresse ' + path);
   if (r.level === 'admin' && as.role !== 'admin') throw new Fail(403, 'Das dürfen nur Admins');
-  return r.fn({ p: r.p, body, me: as, url: new URL('http://x' + path), req: null, res: null, sess: null }) || {};
+  const res = r.fn({ p: r.p, body, me: as, url: new URL('http://x' + path), req: null, res: null, sess: null }) || {};
+  // Unter Aufsicht: noch nicht passiert, ein anderer Admin muss erst zustimmen (das Werkzeug meldet es so zurück)
+  if (res.freigabe && !res.angenommen) throw Object.assign(new Fail(202, 'wartet auf Freigabe'), { wartet: res });
+  return res;
 }
 function claudeLog(text, undo) {
   const r = q.run('insert into log (at, member_id, text, undo) values (?, ?, ?, ?)', now(), L.SYSTEM.id, text + logCtx.suffix, undo ? JSON.stringify(undo) : null);
@@ -128,10 +137,10 @@ function lage(me) {
   const royals = L.royals(st, d);
   const asks = q.all(`select * from antraege where (member_id = ? or by = ?) and created_at >= ?${isAdmin(me) ? '' : " and kind <> 'meldung'"} order by created_at desc limit 8`, me.id, me.id, new Date(Date.now() - 14 * 864e5).toISOString());
   const infos = String(getMeta('claude_infos') || '').trim();
-  const votes = isAdmin(me) ? q.all("select * from antraege where kind = 'abstimmung' and status = 'offen' order by created_at").map(r => out('antraege', r)) : [];
+  const votes = isAdmin(me) || me.aufsicht ? q.all("select * from antraege where kind = 'abstimmung' and status = 'offen' order by created_at").map(r => out('antraege', r)) : [];
   return [
     `Jetzt: ${d.toLocaleString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} Uhr (heute ist ${k}). ${plan ? 'Der Dienstplan läuft.' : 'Ohne Dienstplan (Tagesziel in Punkten, mit Punktekonto zum Einlösen).'}${st.settings.plan_start && st.settings.plan_start > k ? ` Der Dienstplan startet am ${dayLabel(L.fromKey(st.settings.plan_start))}.` : ''}`,
-    `Es schreibt: ${me.name} (${ROLE[me.role] || 'Erwachsen'}${isAdmin(me) ? ', Admin: alles, was sie oder er will' : ', kein Admin: es gilt der Schutz gegen Mogeln'}).`,
+    `Es schreibt: ${me.name} (${me.aufsicht ? `Admin unter Aufsicht (Familienregel von Felix, 11.12.2026): Hier gilt für ${me.name} der Schutz gegen Mogeln wie für alle, die nicht Admin sind. Handelst du für ${me.name}, dann mit ihren Rechten: Was ihr selbst nützt (eigene Dienste abgeben, tauschen oder streichen, sich Punkte oder Aufgaben mit Punkten geben, Punkte erhöhen, andere aus Teams nehmen, deine Infos über die Familie, Zurücknehmen im Protokoll), gilt erst, wenn ein anderer Admin zustimmt. Das Werkzeug fragt dann von selbst an. Sag ehrlich, dass es noch nicht gilt. Abstimmen darf ${me.name} weiter` : `${ROLE[me.role] || 'Erwachsen'}${isAdmin(me) ? ', Admin: alles, was sie oder er will' : ', kein Admin: es gilt der Schutz gegen Mogeln'}`}).`,
     infos ? `Was die Admins über die Familie hinterlegt haben:\n${infos}` : '',
     `Die Familie heute:\n${people.join('\n')}`,
     royals.length ? `Regiert diese Woche: ${royals.map(r => `${L.royalTitle(r.m)} ${r.m.name}`).join(' und ')}.` : '',
@@ -184,7 +193,7 @@ function wealth() {
  * Krankmeldungen, freie Tage, Pensum, Rolle, Pause und Abwesenheit gelten nur per Abstimmung aller Admins
  * (Felix, 11.12.2026). Darum lässt die Datenbank sie auch Claude nicht direkt ändern, und Abstimmungen auch nicht.
  */
-const PERSON_REGEL = ['role', 'active', 'w_weekday', 'w_weekend', 'ziel_min', 'away_from', 'away_to'];
+const PERSON_REGEL = ['role', 'active', 'w_weekday', 'w_weekend', 'ziel_min', 'away_from', 'away_to', 'aufsicht'];
 function brauchtAbstimmung(c) {
   const neu = row(c.t, c.id), alt = c.old;
   if (c.t === 'entries') { const frei = r => r?.task_id === 'frei' && r.status === 'done'; return frei(neu) && !(frei(alt) && alt.period === neu.period && alt.member_id === neu.member_id); }
@@ -270,6 +279,9 @@ function sqlTool(me, a, turn) {
       const w1 = wealth(), gain = Object.keys(w1).filter(id => (w1[id] || 0) - (w0[id] || 0) > BONUS_MAX);
       if (gain.length) throw new Fail(403, `Abgelehnt: Das brächte ${gain.map(nameOf).join(', ')} mehr als ${BONUS_MAX} Punkte. Im Chat mit Nicht-Admins geht das nur als kleiner Bonus mit Beweis oder als Antrag an die Admins.`);
     }
+    const eigen = c => (c.t === 'entries' && ([c.old?.member_id, row('entries', c.id)?.member_id].includes(me.id) || String(c.old?.helpers ?? '[]') !== String(row('entries', c.id)?.helpers ?? '[]')))
+      || (c.t === 'tage' && [c.old?.id, c.id].some(id => String(id ?? '').startsWith(me.id + '|')));
+    if (me.aufsicht && diff.some(eigen)) throw new Fail(403, `Abgelehnt: ${me.name} steht unter Aufsicht. Eigene Einträge, Tagesregeln und Teams ändert die Datenbank in diesem Chat nicht. Nimm die Werkzeuge, dann fragt die App einen anderen Admin.`);
     if (diff.some(adminChatRow)) throw new Fail(403, 'Abgelehnt: Chats von Admins werden nie gelöscht oder geändert, auch nicht von dir. Das darf nur Felix selbst am Server.');
     if (diff.some(brauchtAbstimmung)) throw new Fail(403, 'Abgelehnt: Krankmeldungen, freie Tage, Pensum, Mindestziel, Rolle, Pause, Abwesenheit und Abstimmungen ändert die Datenbank nicht. Das gilt nur, wenn alle Admins zustimmen: nimm krank_melden, belohnen (frei), antrag_stellen (frei), person_aendern oder regeln_aendern, daraus wird eine Abstimmung.');
     db.exec('release claude_sql');
@@ -551,7 +563,7 @@ export function antraegeFor(me) {
     : q.all("select * from antraege where (member_id = ? or by = ?) and kind <> 'meldung' and created_at >= ? order by created_at desc limit 20", me.id, me.id, since);
 }
 function dropPhotos(me, a, turn) {
-  if (isAdmin(me)) throw new Fail(403, 'Chats von Admins bleiben vollständig, auch die Fotos. Löschen darf nur Felix selbst am Server.');
+  if (isAdmin(me) || me.aufsicht) throw new Fail(403, 'Chats von Admins bleiben vollständig, auch die Fotos. Löschen darf nur Felix selbst am Server.');
   const used = new Set([
     ...q.all("select proof from antraege where proof like 'foto:%'").map(r => r.proof.slice(5)),
     ...q.all("select note from entries where note like 'beweis foto:%'").map(r => r.note.slice(12)),
@@ -585,7 +597,13 @@ async function runTool(me, name, a, turn) {
   if (name === 'eintrag_ansehen') return runToolNow(me, name, a, turn); // wartet auf Videobilder und ändert nichts
   // Alle anderen Werkzeuge laufen ohne Pause durch, der Zusatz gilt also nur für ihre eigenen Protokollzeilen
   logCtx.suffix = anlass(me);
-  try { return runToolNow(me, name, a, turn); } finally { logCtx.suffix = ''; }
+  try { return await runToolNow(me, name, a, turn); }
+  catch (e) {
+    if (!e.wartet) throw e;
+    const r = e.wartet;
+    turn.actions.push({ icon: 'hourglass', text: `Wartet auf Freigabe: ${r.abstimmung.reason}` });
+    return `Noch NICHT erledigt: ${r.abstimmung.reason}. ${me.name} steht unter Aufsicht. ${antwortText(r)} Bis dahin bleibt alles, wie es ist. Sag das ehrlich.`;
+  } finally { logCtx.suffix = ''; }
 }
 async function runToolNow(me, name, a, turn) {
   const as = actor(me);
@@ -683,8 +701,9 @@ async function runToolNow(me, name, a, turn) {
       return kind === 'frei' ? `Erledigt: ${m.name} hat am ${dayLabel(d)} frei.` : 'Erledigt.';
     }
     case 'antrag_entscheiden': {
-      adminChat(me, 'Über Anträge entscheiden');
-      decide(me, a.id, !!a.annehmen, a.notiz);
+      const an = row('antraege', str(a.id, 64));
+      if (me.aufsicht && an?.kind === 'abstimmung') decide(echt(me), a.id, !!a.annehmen, a.notiz); // abstimmen darf sie weiter
+      else { adminChat(me, 'Über Anträge entscheiden'); decide(me, a.id, !!a.annehmen, a.notiz); }
       turn.actions.push({ icon: a.annehmen ? 'circle-check' : 'circle-x', text: a.annehmen ? 'Antrag angenommen' : 'Antrag abgelehnt' });
       return 'Erledigt.';
     }
@@ -817,7 +836,8 @@ function afterReply(turn) {
   setTimeout(() => { console.log('Neustart über den Claude-Chat'); process.exit(0); }, 1500).unref?.();
 }
 async function reply(memberId) {
-  const me = row('members', memberId);
+  // Admin unter Aufsicht: im Chat wie eine Erwachsene ohne Admin-Rechte, mit Vermerk (siehe actor)
+  const wer = row('members', memberId), me = wer.aufsicht && wer.role === 'admin' ? { ...wer, role: 'mitglied', aufsicht: 1 } : { ...wer, aufsicht: 0 };
   const turn = { photos: [], actions: [], restart: false };
   const msgs = history(me, turn);
   let text = '', cost = 0;
@@ -873,7 +893,7 @@ async function reply(memberId) {
           }
         }
         msgs.push({ role: 'user', content: results });
-        if (overLimit(me) || (me.role !== 'admin' && spent(me.id) + cost >= LIMIT_EUR)) { text = text || 'Für diesen Monat muss ich hier leider aufhören.'; break; }
+        if (overLimit(me) || (me.role !== 'admin' && !me.aufsicht && spent(me.id) + cost >= LIMIT_EUR)) { text = text || 'Für diesen Monat muss ich hier leider aufhören.'; break; }
         if (rounds >= ROUNDS) { nudge('Genug nachgesehen. Antworte jetzt in Textform mit dem, was du weißt, und sag ehrlich, was du nicht herausgefunden hast.'); noTools = true; }
         continue;
       }

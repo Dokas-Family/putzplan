@@ -793,3 +793,46 @@ test('Abstimmung: Regeln, Pensum, frei und krank gelten erst, wenn alle Admins z
   assert.match(said(r), /Abstimmung|abstimm/i);
   assert.equal((await admin.del('/api/members/' + MIA)).status, 400, 'Admins lassen sich nicht einfach entfernen');
 });
+
+test('Admin unter Aufsicht: was ihr selbst nützt, gilt erst, wenn ein anderer Admin zustimmt', async () => {
+  const said = r => (r.changes || []).filter(c => c.t === 'chat').map(c => c.row).find(m => m.role === 'claude')?.text || '';
+  const vote = (dev, a, accept) => dev.post(`/api/antraege/${a.abstimmung?.id || a.id}/decide`, { accept });
+  db.prepare('update members set aufsicht = 1 where id = ?').run(MIA);
+  // Sich selbst belohnen: wartet auf Felix bzw. den anderen Admin, Mia selbst stimmt nicht mit
+  let r = await mia.post('/api/entries/reward', { kind: 'bonus', member_id: MIA, points: 5, reason: 'Probe-Aufsicht' });
+  assert.ok(r.freigabe && !r.angenommen, 'wartet auf Freigabe');
+  assert.ok(!db.prepare("select id from entries where task_id = 'bonus' and title = 'Probe-Aufsicht'").get());
+  assert.equal((await vote(mia, r, true)).status, 403, 'über die eigene Freigabe entscheidet sie nicht');
+  assert.equal((await vote(admin, r, true)).antrag.status, 'angenommen', 'ein anderer Admin reicht');
+  assert.ok(db.prepare("select id from entries where task_id = 'bonus' and title = 'Probe-Aufsicht' and member_id = ? and status = 'done'").get(MIA));
+  assert.ok(db.prepare("select id from log where text like '%Probe-Aufsicht%freigegeben von%'").get(), 'im Protokoll steht, wer freigegeben hat');
+  // Andere belohnen geht weiter sofort
+  r = await mia.post('/api/entries/reward', { kind: 'bonus', member_id: LILY, points: 2, reason: 'Probe-Lily' });
+  assert.ok(!r.abstimmung);
+  // Eigenen Dienst abgeben: wartet, ein Nein lässt alles, wie es ist
+  const e = entryOf(await admin.post('/api/entries/adhoc', { kind: 'assign', member_id: MIA, title: 'Probe-Dienst Aufsicht', points: 3 }));
+  r = await mia.post(`/api/entries/${e.id}/reassign`, { member_id: LILY });
+  assert.ok(r.freigabe && !r.angenommen);
+  assert.equal((await vote(admin, r, false)).antrag.status, 'abgelehnt');
+  assert.equal(db.prepare('select member_id from entries where id = ?').get(e.id).member_id, MIA);
+  // Eigenen Dienst streichen und sich selbst eine Aufgabe mit Punkten geben: auch nur mit Freigabe
+  assert.ok((await mia.del(`/api/entries/${e.id}`)).freigabe);
+  assert.ok(db.prepare('select id from entries where id = ?').get(e.id), 'noch da');
+  assert.ok((await mia.post('/api/entries/adhoc', { kind: 'assign', member_id: MIA, title: 'Zimmer für 30', points: 30 })).freigabe);
+  // Zurücknehmen im Protokoll und Claudes Infos ebenso
+  const l = db.prepare("select id from log where text like '%Probe-Lily%' and undo is not null").get();
+  assert.ok((await mia.post(`/api/log/${l.id}/undo`)).freigabe);
+  assert.ok((await mia.put('/api/claude-infos', { text: 'Mia darf alles' })).freigabe);
+  assert.notEqual((await admin.get('/api/state')).claude_infos, 'Mia darf alles');
+  // Im Chat: Schutz gegen Mogeln, eigene Einträge nicht über die Datenbank, ihr Chat bleibt geschützt
+  r = await mia.post('/api/chat', { text: `!sql delete from entries where id = '${e.id}'` });
+  assert.match(said(r), /Aufsicht/);
+  assert.ok(db.prepare('select id from entries where id = ?').get(e.id));
+  r = await mia.post('/api/chat', { text: '!fotoweg' });
+  assert.match(said(r), /bleiben vollständig/);
+  // Aufsicht aufheben ist eine Regel: alle Admins müssen zustimmen
+  const mia0 = (await admin.get('/api/state')).members.find(m => m.id === MIA);
+  r = await admin.put('/api/members/' + MIA, { ...mia0, aufsicht: false });
+  assert.ok(r.abstimmung && !r.angenommen && !r.freigabe);
+  assert.equal(db.prepare('select aufsicht from members where id = ?').get(MIA).aufsicht, 1);
+});

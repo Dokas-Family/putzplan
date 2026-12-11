@@ -44,7 +44,7 @@
   let infos = $state(S.claudeInfos);
   async function saveInfos() {
     let r;
-    if (await tryDo(async () => { r = await put('/claude-infos', { text: infos }); })) { S.claudeInfos = r.claude_infos; toast('Claude weiß jetzt Bescheid'); }
+    if (await tryDo(async () => { r = await put('/claude-infos', { text: infos }); })) { if (r.freigabe && !r.angenommen) { infos = S.claudeInfos; return; } S.claudeInfos = r.claude_infos ?? infos; toast('Claude weiß jetzt Bescheid'); }
   }
 
   const stamp = iso => { const d = new Date(iso); return d.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' }) + ' ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }); };
