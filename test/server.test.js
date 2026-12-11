@@ -27,6 +27,9 @@ before(async () => {
     srv.on('exit', c => { clearTimeout(timer); reject(new Error('Server hat sich beendet: ' + c)); });
   });
   db = new DatabaseSync(join(DATA, 'putzplan.db')); // nur für Vorbereitungen, die es über die App nicht gibt
+  // Claude gibt es nur mit Benachrichtigungen: in den Tests hat jede Person eine (unbrauchbare) Anmeldung
+  db.exec("create trigger test_push after insert on members begin insert into push_subs (id, member_id, sub, created_at) values ('t-' || new.id, new.id, '{}', '2026-01-01'); end");
+  db.exec("insert or ignore into push_subs (id, member_id, sub, created_at) select 't-' || id, id, '{}', '2026-01-01' from members");
 });
 after(() => {
   db?.close();
@@ -1067,4 +1070,14 @@ test('Extra-Gold einer Aufgabe zählt auch bei Diensten, Gold-Stärke in drei St
   assert.equal(L.goldStufe({ points: 8 }), 3);
   assert.equal(L.goldStufe({ points: 8, pflicht: 1 }), 0);
   assert.equal(L.goldStufe({ points: 8, pflicht: 1, bonus: 10 }), 3);
+});
+
+test('Claude gibt es nur mit Benachrichtigungen', async () => {
+  const d = mia;
+  db.prepare('delete from push_subs where member_id = ?').run(MIA);
+  const r = await d.post('/api/chat', { text: 'Hallo' });
+  assert.equal(r.status, 403);
+  assert.match(r.error, /Benachrichtigungen/);
+  await d.post('/api/push/sub', { sub: { endpoint: 'https://127.0.0.1:9/mia-neu', keys: { p256dh: 'x', auth: 'y' } } });
+  assert.ok(db.prepare('select 1 from push_subs where member_id = ?').get(MIA));
 });

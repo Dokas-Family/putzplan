@@ -503,3 +503,7 @@ h1{font-weight:650;letter-spacing:-.02em}h2{font-weight:600}
 
 /* Filter-Leisten brechen um statt abgeschnitten zu werden (11.12.2026) */
 .filter{flex-wrap:wrap;overflow:visible;margin:0;padding:0 0 10px}
+
+/* Claude gesperrt ohne Benachrichtigungen (11.12.2026) */
+.lockc{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--muted)}
+.lockc b{display:block;color:var(--ink)}.lockc small{display:block;font-size:12.5px;line-height:1.35}

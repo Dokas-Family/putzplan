@@ -8,6 +8,8 @@
   import { S, G, api, post, mem, mName, markChatSeen, setChatBusy } from '../lib/store.svelte.js';
   import { open, toast } from '../lib/ui.svelte.js';
   import Camera from '../sheets/Camera.svelte';
+  import PushAsk from '../sheets/PushAsk.svelte';
+  import { chatFrei, pushAsk } from '../lib/push.js';
   import ChatPhoto from '../sheets/ChatPhoto.svelte';
   import { md } from '../lib/md.js';
 
@@ -16,6 +18,12 @@
   let people = $state.raw([]), limitEur = $state(10);
   let text = $state(''), shot = $state.raw(null), sending = $state(false), loaded = $state(false), limit = $state(false);
   let box = $state();
+  // Claude nur mit Benachrichtigungen auf diesem Gerät (Felix, 11.12.2026)
+  let pushFrei = $state(chatFrei());
+  async function freischalten() {
+    await open(PushAsk, { kind: pushAsk() || 'frage', chat: true });
+    pushFrei = chatFrei();
+  }
   const target = $derived(who || S.meId);
   const own = $derived(target === S.meId);
   const msgs = $derived(S.chat.filter(m => m.member_id === target));
@@ -188,6 +196,12 @@
           <p class="hint">Für diesen Monat hast du Claude schon sehr viel gefragt. Ab nächstem Monat geht es weiter.</p>
         {:else if !S.chatReady}
           <p class="hint">Claude ist noch nicht eingerichtet.</p>
+        {:else if !pushFrei}
+          <div class="lockc">
+            <Icon name="bell-off" size={22} />
+            <span class="grow"><b>Claude ist gesperrt</b><small>Claude gibt es nur, wenn Benachrichtigungen auf diesem Handy an sind.</small></span>
+            <button class="btn sm" onclick={freischalten}><Icon name="bell" size={16} />Einschalten</button>
+          </div>
         {:else}
           {#if shot}
             <div class="cshot"><img src={shot.thumb} alt="Dein Foto" /><span class="grow">{shot.galerie ? 'Bild aus der Galerie kommt mit' : 'Foto kommt mit'}</span><button class="icb" onclick={() => (shot = null)} aria-label="Foto entfernen"><Icon name="x" size={16} /></button></div>

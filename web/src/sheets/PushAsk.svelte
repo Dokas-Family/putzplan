@@ -1,11 +1,11 @@
 <script>
-  // Erscheint beim Öffnen, solange Benachrichtigungen auf diesem Gerät aus sind.
+  // Erscheint bei jedem Öffnen, solange Benachrichtigungen auf diesem Gerät aus sind. Sie sind Pflicht, ohne sie gibt es kein Claude.
   // Die eigentliche Frage des Handys darf erst nach einem Tipp kommen, deshalb der Knopf.
   import Icon from '../parts/Icon.svelte';
   import Head from '../parts/Head.svelte';
   import { enablePush } from '../lib/push.js';
   import { toast, tryDo } from '../lib/ui.svelte.js';
-  let { kind, close } = $props();
+  let { kind, close, chat = false } = $props();
   let busy = $state(false);
   async function on() {
     busy = true;
@@ -15,7 +15,8 @@
   }
 </script>
 
-<Head title={kind === 'frage' ? 'Benachrichtigungen einschalten?' : 'Benachrichtigungen sind aus'} {close} />
+<Head title={kind === 'frage' ? 'Benachrichtigungen einschalten' : 'Benachrichtigungen sind aus'} {close} />
+<p class="must"><Icon name="bell-ring" size={16} />{chat ? 'Claude gibt es nur mit Benachrichtigungen.' : 'Benachrichtigungen sind Pflicht. Ohne sie gibt es auch kein Claude.'}</p>
 {#if kind === 'frage'}
   <p class="sub">Dann meldet sich der Putzplan von selbst: bei einer neuen Aufgabe für dich, am Waschtag, wenn dein Tagesziel noch offen ist, bei Reaktionen auf deine Fotos und bei Belohnungen.</p>
   <button class="btn wide" style="margin-top:14px" onclick={on} disabled={busy}><Icon name="bell" size={18} />Einschalten</button>
@@ -32,12 +33,10 @@
   <p class="sub">Auf diesem Gerät sind Benachrichtigungen für den Putzplan gesperrt. Erlaube sie in den Einstellungen des Handys (Apps oder Browser, dann Benachrichtigungen) oder am PC über das Symbol links neben der Adresse. Danach unter „Ich“ auf „Benachrichtigungen“ tippen.</p>
   <button class="btn wide" style="margin-top:14px" onclick={() => close()}>Verstanden</button>
 {/if}
-<div class="row" style="justify-content:space-between;margin-top:6px">
-  {#if kind === 'frage'}<button class="link" onclick={() => close()}>Später</button>{/if}
-  <button class="link" onclick={() => close('nie')}>Auf diesem Gerät nicht mehr fragen</button>
-</div>
+{#if kind === 'frage'}<div class="row" style="justify-content:center;margin-top:6px"><button class="link" onclick={() => close()}>Gleich, ich frage nochmal</button></div>{/if}
 
 <style>
   .steps { margin: 10px 0 14px; padding-left: 22px; font-weight: 700; }
   .steps li { padding: 3px 0; }
+  .must { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--bad) 10%, var(--card)); color: var(--bad); font-weight: 650; font-size: 14px; }
 </style>

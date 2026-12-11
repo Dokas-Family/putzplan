@@ -4,7 +4,7 @@
   import Icon from './parts/Icon.svelte';
   import { S, G, mName } from './lib/store.svelte.js';
   import { ui, toast, open } from './lib/ui.svelte.js';
-  import { pushAsk, pushLater } from './lib/push.js';
+  import { pushAsk } from './lib/push.js';
   import PushAsk from './sheets/PushAsk.svelte';
   import { ROLES } from '../../shared/logic.js';
   import Join from './views/Join.svelte';
@@ -93,17 +93,30 @@
   });
 
   // Beim Öffnen fragen, ob Benachrichtigungen an sollen: einmal je Person und App-Start, kurz nachdem die App steht
-  let asked;
+  // Benachrichtigungen sind Pflicht (Felix, 11.12.2026): fragen bei jedem Öffnen, beim Zurückkommen in die App
+  // und zwischendurch alle 10 Minuten. Kein „nicht mehr fragen“.
+  let asking = false, lastAsk = 0;
+  async function nerv(force) {
+    if (asking || S.phase !== 'app' || !S.meId || ui.sheets.length || G.hinweise.length) return;
+    if (!force && Date.now() - lastAsk < 10 * 60e3) return;
+    const kind = pushAsk();
+    if (!kind) return;
+    asking = true; lastAsk = Date.now();
+    await open(PushAsk, { kind });
+    asking = false;
+  }
+  let askedFor;
   $effect(() => {
     const id = S.phase === 'app' ? S.meId : null;
-    if (!id || asked === id) return;
-    asked = id;
-    setTimeout(async () => {
-      const kind = S.meId === id && pushAsk();
-      if (!kind || ui.sheets.length) return;
-      const r = await open(PushAsk, { kind });
-      if (r !== 'an') pushLater(r === 'nie');
-    }, 800);
+    if (!id || askedFor === id) return;
+    askedFor = id;
+    setTimeout(() => nerv(true), 800);
+  });
+  $effect(() => {
+    const vis = () => document.visibilityState === 'visible' && setTimeout(() => nerv(true), 800);
+    document.addEventListener('visibilitychange', vis);
+    const t = setInterval(() => nerv(false), 60e3);
+    return () => { document.removeEventListener('visibilitychange', vis); clearInterval(t); };
   });
 </script>
 

@@ -27,10 +27,9 @@ export async function enablePush() {
  */
 export function pushAsk() {
   if (pushSupported() && Notification.permission === 'granted' && localStorage.getItem('pp_push')) { subscribe().catch(() => {}); return null; }
-  const wait = localStorage.getItem('pp_push_ask');
-  if (wait === 'nie' || +wait > Date.now()) return null;
+  // Kein „nicht mehr fragen“ (Felix, 11.12.2026): Benachrichtigungen sind Pflicht, gefragt wird bei jedem Öffnen
   if (!pushSupported()) return isIOS && !isStandalone() ? 'ios' : null;
   return Notification.permission === 'denied' ? 'gesperrt' : 'frage';
 }
-/** „Später“ fragt am nächsten Tag wieder, „nicht mehr fragen“ gilt für dieses Gerät. */
-export const pushLater = never => localStorage.setItem('pp_push_ask', never ? 'nie' : String(Date.now() + 20 * 3600e3));
+/** Claude im Chat gibt es nur mit Benachrichtigungen auf diesem Gerät (Felix, 11.12.2026). */
+export const chatFrei = () => pushOn();
