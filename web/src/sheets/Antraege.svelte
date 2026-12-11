@@ -6,6 +6,7 @@
   import { open, toast, tryDo } from '../lib/ui.svelte.js';
   import ChatPhoto from './ChatPhoto.svelte';
   import Zoom from './Zoom.svelte';
+  import VoteInfo from '../parts/VoteInfo.svelte';
   let { close } = $props();
   const list = $derived(G.openAntraege);
   const done = $derived(S.antraege.filter(a => a.status !== 'offen').slice(0, 5));
@@ -58,7 +59,7 @@
       <p class="why">{a.reason}</p>
     {/if}
     {#if a.kind === 'abstimmung'}
-      <!-- kein Beweis nötig -->
+      <VoteInfo {a} />
     {:else if ph}
       <button class="cphoto" onclick={() => open(ChatPhoto, { name: ph })}><img src="/photos/{ph}.t.jpg" alt="Beweisfoto" /></button>
     {:else if en}

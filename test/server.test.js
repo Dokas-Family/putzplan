@@ -53,7 +53,7 @@ function device() {
 }
 const img = n => 'data:image/jpeg;base64,' + jpeg.encode({ data: Buffer.alloc(n * n * 4, 180), width: n, height: n }, 60).data.toString('base64');
 const photo = { photo: img(64), thumb: img(16) };
-const entryOf = r => r.changes?.find(c => c.t === 'entries')?.row;
+const entryOf = r => r.changes?.find(c => c.t === 'entries' && !String(c.row?.note || '').startsWith('strafe:'))?.row; // Strafpunkte kommen als eigener Eintrag mit
 const logOf = r => r.changes?.find(c => c.t === 'log')?.row;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -948,4 +948,31 @@ test('Sperre bei Rot und Nachholpflicht', async () => {
   await wait(2200);
   st = await lily.get('/api/state');
   assert.ok(!st.sperren[LILY], 'Sperre aufgehoben');
+});
+
+test('Strafpunkte: teilweise halb, abgelehnt voll, Urteil „passt“ nimmt die Strafe zurück', async () => {
+  const st0 = await admin.get('/api/state');
+  const e = st0.entries.find(x => x.status === 'done' && x.member_id === MIA && !L.ADMIN_KINDS.has(x.task_id) && x.task_id !== 'adhoc');
+  assert.ok(e, 'ein erledigter Eintrag von Mia');
+  const t = st0.tasks.find(x => x.id === e.task_id), voll = L.ptsOf(t);
+  const strafen = async () => (await admin.get('/api/state')).entries.filter(x => x.task_id === 'warn' && x.status === 'done' && x.note === 'strafe:' + e.id);
+  await admin.post(`/api/entries/${e.id}/review`, { verdict: 'nach', note: 'Ecke fehlt' });
+  let s = await strafen();
+  assert.equal(s.length, 1); assert.equal(s[0].points, -Math.ceil(voll / 2)); assert.equal(s[0].member_id, MIA);
+  await admin.post(`/api/entries/${e.id}/review`, { verdict: 'ok' });
+  assert.equal((await strafen()).length, 0, 'passt: Strafe zurück');
+  await admin.post(`/api/entries/${e.id}/review`, { verdict: 'reject' });
+  s = await strafen();
+  assert.equal(s.length, 1); assert.equal(s[0].points, -voll);
+});
+
+test('Abstimmung: genau beschrieben, mit Hintergrund und Claudes Einschätzung', async () => {
+  const r = await mia.put('/api/settings', { tagesziel: 19 });
+  assert.ok(r.abstimmung);
+  assert.match(r.abstimmung.details.was[0], /Tagesziel.*→ 19/);
+  assert.ok(r.abstimmung.details.hintergrund.some(x => /Mia.*Quote/.test(x)));
+  await wait(300);
+  const a = (await admin.get('/api/state')).antraege.find(x => x.id === r.abstimmung.id);
+  assert.equal(a.claude?.begruendung, 'Probe-Einschätzung.');
+  await admin.post(`/api/antraege/${a.id}/decide`, { accept: false });
 });

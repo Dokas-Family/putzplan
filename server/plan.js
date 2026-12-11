@@ -8,7 +8,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { q, row, out, insert, patch, remove, getMeta, setMeta, settings, logicState } from './db.js';
 import { emit, emitDel, emitSettings, emitAll, now } from './core.js';
 import { notify } from './push.js';
-import { nachholenHeute, nachholenMerken } from './quote.js';
+import { nachholenHeute, nachholenMerken, strafe, punkteVon } from './quote.js';
 import * as L from '../shared/logic.js';
 
 const tie = s => createHash('sha256').update(s).digest().readUInt32BE(0) / 2 ** 32;
@@ -159,7 +159,7 @@ export function makePlan(d = new Date(), st = logicState()) {
 
 /** Dienste, deren Zeitraum vorbei ist und die keiner angefangen hat, gelten als verpasst. */
 export function expire(d = new Date()) {
-  const k = L.dKey(d);
+  const k = L.dKey(d), straf = {};
   for (const r of q.all("select * from entries where status = 'todo'")) {
     const e = out('entries', r);
     if (!L.isDuty(e)) continue;
@@ -169,8 +169,13 @@ export function expire(d = new Date()) {
     patch('entries', e.id, { status: 'missed' });
     emit('entries', row('entries', e.id));
     // Nachholpflicht, außer die Person hatte an dem Tag frei oder war krank
-    if (!q.get("select id from entries where task_id = 'frei' and status = 'done' and member_id = ? and period = ?", e.member_id, L.dutyDay(e))) nachholenMerken(e, d);
+    if (q.get("select id from entries where task_id = 'frei' and status = 'done' and member_id = ? and period = ?", e.member_id, L.dutyDay(e))) continue;
+    nachholenMerken(e, d);
+    // Strafe: die Punkte des Dienstes werden abgezogen (Nachholen bringt sie wieder)
+    const n = punkteVon(e);
+    if (strafe(e, n, `Verpasst: ${e.title}`, { melden: false })) (straf[e.member_id] ||= []).push([e.title, n]);
   }
+  for (const [id, l] of Object.entries(straf)) notify(id, `−${l.reduce((s, x) => s + x[1], 0)} Punkte: ${l.length === 1 ? 'Dienst verpasst' : `${l.length} Dienste verpasst`}`, `${l.map(x => x[0]).join(', ')}. Heute zusätzlich nachholen, dann gibt es die Punkte wieder.`);
 }
 
 const list = es => es.map(e => e.title.replace(/\s*\(.*?\)\s*/g, ' ').trim()).join(', ');

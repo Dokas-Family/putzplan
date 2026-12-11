@@ -390,3 +390,29 @@ export function sweep() {
     .map(r => out('entries', r)).filter(e => !L.ADMIN_KINDS.has(e.task_id) && !e.ai?.at && (e.ai?.tries || 0) < 3 && !timers.has(e.id) && !saidSomething(e.id));
   for (const e of todo.slice(0, 15)) run(() => review(e.id));
 }
+
+// ---------- Abstimmungen einschätzen (Felix, 11.12.2026: „Claudes Meinung, auch im Zusammenhang mit Risiko“) ----------
+const MEINUNG_SYSTEM = `Du bist Claude in der Putzplan-App einer Familie. Die Admins (Eltern und ältere Geschwister) stimmen gerade über eine Änderung ab. Gib ihnen eine kurze, ehrliche Einschätzung.
+
+- empfehlung: „dafür“, „dagegen“ oder „unklar“.
+- risiko: Wie wahrscheinlich ist es, dass sich hier jemand vor Arbeit drückt, die Regeln zum eigenen Vorteil verbiegt oder etwas verschleiern will? „niedrig“, „mittel“ oder „hoch“. Achte auf Muster: oft krank oder frei, niedrige Quote, Notizen zu Mogelversuchen, eigener Vorteil der Person, die es beantragt, viele abgelehnte Abstimmungen.
+- begruendung: 2 bis 4 kurze Sätze, sachlich und freundlich, mit den konkreten Fakten, auf die du dich stützt. Kein Urteil über Menschen, nur über die Sache. Ehrliche Krankheit ist nie ein Problem, Muster darfst du aber benennen. Deutsch, keine Gedankenstriche, kein Markdown.
+
+Stütze dich nur auf die Angaben. Fehlen Fakten, sag „unklar“.`;
+const MEINUNG_SCHEMA = { type: 'object', properties: { empfehlung: { type: 'string', enum: ['dafür', 'dagegen', 'unklar'] }, risiko: { type: 'string', enum: ['niedrig', 'mittel', 'hoch'] }, begruendung: { type: 'string' } }, required: ['empfehlung', 'risiko', 'begruendung'], additionalProperties: false };
+export async function abstimmungMeinung(a, { infos = '' } = {}) {
+  if (!reviewerReady()) return null;
+  if (FAKE) return { empfehlung: 'unklar', risiko: 'niedrig', begruendung: 'Probe-Einschätzung.' };
+  const name = id => row('members', id)?.name || 'Jemand';
+  const text = [
+    `Abstimmung: ${a.reason}`,
+    `Beantragt von ${name(a.by)}${a.member_id && a.member_id !== a.by ? `, betrifft ${name(a.member_id)}` : ''}, am ${new Date(a.created_at).toLocaleString('de-DE')}.`,
+    a.vorschlag?.freigabe ? 'Art: Freigabe (die Person steht unter Aufsicht, ein anderer Admin muss zustimmen).' : 'Art: alle Admins müssen zustimmen.',
+    `Was sich ändert:\n${(a.details?.was || []).map(x => '- ' + x).join('\n') || '-'}`,
+    `Hintergrund:\n${(a.details?.hintergrund || []).map(x => '- ' + x).join('\n') || '-'}`,
+    infos ? `Was die Familie Claude über sich mitgegeben hat:\n${infos.slice(0, 3000)}` : '',
+  ].filter(Boolean).join('\n\n');
+  const r = await ask(MEINUNG_SYSTEM, [{ type: 'text', text }], MEINUNG_SCHEMA);
+  if (!r) return null;
+  return { empfehlung: r.empfehlung, risiko: r.risiko, begruendung: String(r.begruendung || '').slice(0, 800) };
+}

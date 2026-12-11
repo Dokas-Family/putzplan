@@ -93,6 +93,13 @@ export const G = {
   get proposals() { return S.tasks.filter(t => t.proposed_by); },
   /** Offene Anträge, die Claude für die Admins gestellt hat. */
   get openAntraege() { return S.antraege.filter(a => a.status === 'offen'); },
+  /** Abstimmungen, bei denen meine Stimme fehlt: liegen für Admins über allem, bis entschieden ist (Felix, 11.12.2026). */
+  get pflicht() {
+    if (me?.role !== 'admin') return [];
+    const admins = S.members.filter(m => m.role === 'admin' && m.active).map(m => m.id);
+    return S.antraege.filter(a => a.status === 'offen' && a.kind === 'abstimmung' && !(a.stimmen && typeof a.stimmen === 'object' && S.meId in a.stimmen)
+      && (a.vorschlag?.freigabe ? ![a.by, a.member_id].includes(S.meId) : true) && admins.includes(S.meId)).sort((x, y) => x.created_at.localeCompare(y.created_at));
+  },
   /** Offen und wartet auf mich (bei Abstimmungen: ich habe noch nicht abgestimmt). */
   get todoAntraege() { return S.antraege.filter(a => a.status === 'offen' && !(a.kind === 'abstimmung' && ((a.stimmen && typeof a.stimmen === 'object' && S.meId in a.stimmen) || (a.vorschlag?.freigabe && [a.by, a.member_id].includes(S.meId))))); },
   /** Hat Claude mir geschrieben, seit ich zuletzt im Chat war? */

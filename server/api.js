@@ -7,7 +7,7 @@ import { ensurePlan, initPlan, takeBack, freeUp, tell, fixDays } from './plan.js
 import { soon, reviewNow, reviewerReady, heard, fotoJetzt, fotoKommentar } from './reviewer.js';
 import { antraegeFor, chatLast, chatReady } from './chat.js';
 import { vorschlagen, wennAngenommen, stand } from './abstimmung.js';
-import { sperrenBald, nichtGesperrt, sperren } from './quote.js';
+import { sperrenBald, nichtGesperrt, sperren, strafe, strafenWeg, punkteVon } from './quote.js';
 import * as L from '../shared/logic.js';
 
 // ---------- Helfer ----------
@@ -527,18 +527,22 @@ on('POST', '/api/entries/:id/review', 'admin', ({ p, body, me }) => {
   const e = entry(p.id), who = nameOf(e.member_id), team = [e.member_id, ...e.helpers].filter(x => x !== me.id);
   if (e.status !== 'done' || L.ADMIN_KINDS.has(e.task_id)) throw new Fail(409, 'Dieser Eintrag lässt sich nicht prüfen');
   const before = { review: e.review, review_note: e.review_note };
-  if (body.verdict === 'ok') patch('entries', e.id, { review: 'ok', review_note: null });
+  const weg = body.verdict === 'reject' ? [] : strafenWeg(e.id).map(id => ({ t: 'entries', id, patch: { status: 'done' } })); // neues Urteil: alte Strafe weg
+  if (body.verdict === 'ok') { patch('entries', e.id, { review: 'ok', review_note: null }); if (weg.length) addLog(me, `hat „${e.title}“ von ${who} doch als „passt“ geprüft, die Strafe ist zurückgenommen`, [{ t: 'entries', id: e.id, patch: before }, ...weg]); }
   else if (body.verdict === 'nach') {
     const note = str(body.note, 200);
     patch('entries', e.id, { review: 'nach', review_note: note || null });
-    notify(team, 'Nur teilweise gemacht', `${e.title}${note ? ': ' + note : ''}. Zählt in deiner Quote nur halb, bis du nachbesserst (neues Foto).`);
-    addLog(me, `hat „${e.title}“ von ${who} als nur teilweise gemacht zurückgegeben (zählt halb, bis nachgebessert)${note ? ': ' + note : ''}`, [{ t: 'entries', id: e.id, patch: before }]);
+    const n = Math.ceil(punkteVon(e) / 2), sid = strafe(e, n, `Nur teilweise: ${e.title}`, { melden: false });
+    notify(team, `Nur teilweise gemacht (−${n} Punkte)`, `${e.title}${note ? ': ' + note : ''}. Zählt in deiner Quote nur halb, bis du nachbesserst (neues Foto).`);
+    addLog(me, `hat „${e.title}“ von ${who} als nur teilweise gemacht zurückgegeben: −${n} P Strafe, zählt in der Quote halb, bis nachgebessert${note ? ': ' + note : ''}`, [{ t: 'entries', id: e.id, patch: before }, ...weg, ...(sid ? [{ t: 'entries', id: sid, patch: { status: 'rejected' } }] : [])]);
   } else if (body.verdict === 'reject') {
     patch('entries', e.id, { status: 'rejected', note: 'abgelehnt' });
     const tk = row('tasks', e.task_id);
     if (tk) einmalAus(out('tasks', tk), true);
-    notify(team, 'Nochmal ran!', `„${e.title}“ wurde abgelehnt. Die Aufgabe ist wieder offen.`);
-    addLog(me, `hat „${e.title}“ von ${who} abgelehnt (−${e.points} P)`, [{ t: 'entries', id: e.id, patch: { status: 'done', note: null } }]);
+    strafenWeg(e.id); // „teilweise“ von vorher zählt nicht doppelt
+    const n = punkteVon(e), sid = strafe(e, n, `Abgelehnt, nicht gemacht: ${e.title}`, { melden: false });
+    notify(team, `Abgelehnt (−${e.points + n} Punkte)`, `„${e.title}“ wurde abgelehnt: die Punkte sind weg und ${n} Strafpunkte dazu. Die Aufgabe ist wieder offen.`);
+    addLog(me, `hat „${e.title}“ von ${who} abgelehnt (−${e.points} P, dazu −${n} P Strafe)`, [{ t: 'entries', id: e.id, patch: { status: 'done', note: null } }, ...(sid ? [{ t: 'entries', id: sid, patch: { status: 'rejected' } }] : [])]);
   } else throw new Fail(400, 'Unbekanntes Urteil');
   emitEntry(e.id);
 });

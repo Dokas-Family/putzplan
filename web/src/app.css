@@ -307,7 +307,7 @@ button.chip{border:0;color:inherit}
 .zimg .lo{width:100%;height:auto}
 .zimg .hi{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s}
 .zimg .hi.ready{opacity:1}@media(min-width:700px){.zoom.two{grid-template-columns:1fr 1fr}.sheet.big{max-width:900px}}
-.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#1e1b33;color:#fff;padding:11px 16px;border-radius:14px;font-weight:700;z-index:50;max-width:90vw;text-align:center;box-shadow:0 6px 20px rgba(0,0,0,.3)}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#1e1b33;color:#fff;padding:11px 16px;border-radius:14px;font-weight:700;z-index:90;max-width:90vw;text-align:center;box-shadow:0 6px 20px rgba(0,0,0,.3)}
 .rain{position:fixed;inset:0;pointer-events:none;z-index:60;overflow:hidden}
 .rain span{position:absolute;top:-60px;animation:fall linear forwards}
 @keyframes fall{to{transform:translateY(calc(100vh + 80px)) rotate(360deg)}}
@@ -413,3 +413,12 @@ button.dchip.todo{cursor:pointer;border:1.5px dashed var(--edge);color:var(--ink
 .hstats .link{display:inline-flex;align-items:center;gap:4px;padding:0;font:inherit;font-weight:700;color:inherit}
 .q-bad{color:var(--bad-t)!important}.q-warn{color:var(--warn-t)!important}.q-ok{color:var(--ok-t)!important}
 .qdot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--c);box-shadow:0 0 0 2px rgba(255,255,255,.85)}
+/* Abstimmung als Pflicht (liegt über allem) und Details */
+.pflicht-bg{z-index:80;background:rgba(10,8,24,.72)}
+.pflicht h2{font-size:17px;line-height:1.3}
+.vi{margin:8px 0;padding:9px 11px;border-radius:12px;background:color-mix(in srgb,var(--line) 55%,transparent);font-size:13.5px}
+.vi ul{margin:4px 0 0;padding-left:18px}.vi li{margin:3px 0}
+.vi.claude{background:color-mix(in srgb,var(--brand) 12%,var(--card))}
+.vi-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.vi-h b{margin-right:2px}
+.vi p{margin:6px 0 0}
+.vi summary{cursor:pointer}

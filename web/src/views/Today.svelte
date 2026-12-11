@@ -118,7 +118,7 @@
       {#each fix as e (e.id)}
         <div class="row" data-anchor={e.id}>
           <span class="tile c-warn"><Icon name="rotate-ccw" /></span>
-          <div class="grow"><b>{e.title}</b><small><span class="late">Nur teilweise, zählt halb, bis du nachbesserst</span>{e.review_note ? `: ${e.review_note}` : ''}</small></div>
+          <div class="grow"><b>{e.title}</b><small><span class="late">Nur teilweise: halbe Punkte abgezogen, zählt halb, bis du nachbesserst</span>{e.review_note ? `: ${e.review_note}` : ''}</small></div>
           {@render go(() => redo(e), 'Neues Nachher-Foto', 'camera', 'warn')}
         </div>
       {/each}

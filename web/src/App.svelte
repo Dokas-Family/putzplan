@@ -15,6 +15,7 @@
   import Me from './views/Me.svelte';
   import Admin from './views/Admin.svelte';
   import Chat from './views/Chat.svelte';
+  import Pflicht from './sheets/Pflicht.svelte';
 
   // Fünf Reiter für alle. Die Verwaltung (nur Admins) steht am Handy unter „Familie“ (Zahnrad) und „Ich“.
   const NAV = [
@@ -131,6 +132,11 @@
     </div>
   {/if}
 {/each}
+{#if G.me && G.pflicht.length}
+  <div class="sheet-bg pflicht-bg" transition:fade={{ duration: 120 }}>
+    <div class="sheet big">{#key G.pflicht[0].id}<Pflicht a={G.pflicht[0]} rest={G.pflicht.length} />{/key}</div>
+  </div>
+{/if}
 {#if ui.toast}{#key ui.toast.id}<div class="toast" transition:fade={{ duration: 120 }}>{ui.toast.msg}</div>{/key}{/if}
 {#if ui.rain}
   {#key ui.rain.id}

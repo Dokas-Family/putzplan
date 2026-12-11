@@ -2,7 +2,8 @@
 // Quote: wie viel von den eigenen Diensten in den letzten 7 Tagen erledigt wurde (Rechnung in shared/logic.js).
 // Unter 60 % ist man rot: keine Extras, kein Punkte-Einlösen, kein freier Tag, bis die Quote wieder bei 70 % ist.
 // Nachholpflicht: Ein verpasster Dienst kommt am nächsten Tag zusätzlich zur selben Person zurück.
-import { q, getMeta, setMeta, logicState } from './db.js';
+import { randomUUID } from 'node:crypto';
+import { q, row, insert, getMeta, setMeta, logicState } from './db.js';
 import { emit, now, Fail } from './core.js';
 import { notify } from './push.js';
 import * as L from '../shared/logic.js';
@@ -50,6 +51,29 @@ export function sperrenBald() {
 export function nichtGesperrt(me, was) {
   const s = sperren()[me.id];
   if (s) throw new Fail(403, `${was} geht gerade nicht: Deine Quote der letzten 7 Tage ist rot (${pctText(s.pct)}). Erst deine Dienste, ab ${L.QUOTE.frei} % geht es wieder.`);
+}
+
+// ---------- Strafpunkte (Felix, 11.12.2026: „nur teilweise oder gar nicht gemacht: Punkte abziehen“) ----------
+/** Punkte, um die es bei einem Eintrag geht: die der Aufgabe, bei Eigenem die eingetragenen. */
+export const punkteVon = e => { const t = e.task_id && row('tasks', e.task_id); return Math.max(1, t ? L.ptsOf(t) : Math.abs(+e.points || 0) || 2); };
+/**
+ * Strafe als Abmahnung von Claude (zählt in Woche und Monat, wie eine Abmahnung). Verknüpft über note „strafe:<Eintrag>“,
+ * damit sie verschwindet, wenn das Urteil geändert wird. Gibt die Kennung zurück.
+ */
+export function strafe(e, punkte, grund, { melden = true } = {}) {
+  if (!e?.member_id || punkte <= 0) return null;
+  if (q.get("select id from entries where task_id = 'warn' and status = 'done' and note = ? and title = ?", 'strafe:' + e.id, grund)) return null; // schon bestraft
+  const id = randomUUID(), iso = now();
+  insert('entries', { id, task_id: 'warn', title: grund, member_id: e.member_id, period: L.dKey(new Date()), slot: id, status: 'done', points: -punkte, note: 'strafe:' + e.id, after_at: iso, created_at: iso, created_by: L.SYSTEM.id, helpers: [] });
+  emit('entries', row('entries', id));
+  if (melden) notify(e.member_id, `−${punkte} Punkte`, grund);
+  return id;
+}
+/** Strafen zu einem Eintrag zurücknehmen (z. B. Urteil auf „Passt“ geändert). Gibt die Kennungen zurück. */
+export function strafenWeg(entryId) {
+  const ids = q.all("select id from entries where task_id = 'warn' and status = 'done' and note = ?", 'strafe:' + entryId).map(r => r.id);
+  for (const id of ids) { q.run("update entries set status = 'rejected' where id = ?", id); emit('entries', row('entries', id)); }
+  return ids;
 }
 
 // ---------- Nachholpflicht ----------

@@ -5,9 +5,11 @@
 // Freigabe (Felix, 11.12.2026, für Admins unter Aufsicht): Was der Person selbst nützt, braucht nur EINEN anderen
 // Admin. Die Person selbst stimmt dabei nicht mit, das erste Ja oder Nein eines anderen Admins entscheidet.
 import { randomUUID } from 'node:crypto';
-import { q, row, out, insert, patch } from './db.js';
-import { Fail, now, logCtx, emit, emitTo } from './core.js';
+import { q, row, out, insert, patch, settings, logicState, getMeta } from './db.js';
+import { Fail, now, logCtx, emit, emitTo, logError } from './core.js';
 import { notify } from './push.js';
+import { abstimmungMeinung } from './reviewer.js';
+import * as L from '../shared/logic.js';
 
 /** Was beim Annehmen passiert, je Art (regeln, person, krank, frei). Trägt api.js ein. */
 const APPLY = {};
@@ -40,11 +42,94 @@ function log(me, text) {
   const r = q.run('insert into log (at, member_id, text) values (?, ?, ?)', now(), me.id, text + logCtx.suffix);
   emit('log', row('log', Number(r.lastInsertRowid)), { adminOnly: true });
 }
-const emitA = a => {
+export const emitA = a => {
   a = out('antraege', a);
   emitTo(a.member_id, 'antraege', a);
   if (a.by && a.by !== a.member_id) emitTo(a.by, 'antraege', a);
 };
+
+// ---------- Genau beschreiben, was sich ändert (Felix: „muss detaillierter sein“) ----------
+const REGEL = {
+  tagesziel: ['Tagesziel (Punkte pro Tag)', 'So viele Punkte braucht man am Tag, wenn der Dienstplan aus ist.'],
+  ziel_gross: ['Mindestziel Erwachsene', 'Punkte, die Erwachsene am Tag mindestens schaffen sollen.'],
+  ziel_klein: ['Mindestziel Kinder', 'Punkte, die die Kleinen am Tag mindestens schaffen sollen.'],
+  min_minutes: ['Mindestzeit zwischen Vorher- und Nachher-Foto (Minuten)', 'Schützt davor, dass jemand Fotos ohne echte Arbeit dazwischen macht.'],
+  koch_regel: ['„Wer kocht, räumt auf“', 'Wer kocht, bekommt das Aufräumen danach als Dienst.'],
+  review_first: ['Punkte erst nach dem Prüfen', 'Punkte zählen erst, wenn ein Admin oder Claude das Foto geprüft hat.'],
+  erinnerung: ['Erinnerungen (17 und 20 Uhr)', 'Benachrichtigungen an alle, die noch offene Dienste haben.'],
+  dienste: ['Dienstplan', 'Ist er aus, verteilt die App keine Dienste mehr, dann zählt nur das Tagesziel in Punkten.'],
+  extras_sperre: ['Extras erst nach den eigenen Diensten', 'Extras gehen erst, wenn die eigenen Dienste erledigt sind.'],
+  claude_aktiv: ['Claude in der App', 'Chat, Kommentare und Hilfe von Claude.'],
+  claude_prueft: ['Claude prüft Fotos', 'Claude schaut sich Vorher- und Nachher-Fotos an und hakt Eindeutiges ab.'],
+};
+const PERSON = {
+  w_weekday: ['Pensum Mo–Fr', 'Wie viele Dienste die Person unter der Woche bekommt: 0 heißt keine, 1 normal, 1,2 etwas mehr.'],
+  w_weekend: ['Pensum am Wochenende', 'Wie viele Dienste die Person am Wochenende bekommt.'],
+  role: ['Rolle', 'Admins stimmen über Regeln ab und dürfen fast alles. Kinder bekommen nur leichte Dienste.'],
+  active: ['Aktiv', 'Pausiert bekommt die Person keine Dienste und zählt nirgends mit.'],
+  ziel_min: ['Eigenes Mindestziel', 'Weicht vom Mindestziel für alle ab.'],
+  away_from: ['Abwesend ab', 'In der Zeit bekommt die Person keine Dienste.'],
+  away_to: ['Abwesend bis', 'In der Zeit bekommt die Person keine Dienste.'],
+  aufsicht: ['Admin unter Aufsicht', 'Was der Person selbst nützt, braucht die Zustimmung eines anderen Admins.'],
+};
+const wert = v => (v === true ? 'an' : v === false ? 'aus' : v == null || v === '' ? 'nichts' : typeof v === 'number' ? String(v).replace('.', ',') : L.ROLES?.[v] || String(v));
+const tagText = k => L.fromKey(k).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'numeric' });
+/** Was sich genau ändert, als Liste für Menschen. */
+function beschreiben(art, d) {
+  const st = logicState(), was = [];
+  if (art === 'regeln') {
+    const s = settings();
+    for (const [k, v] of Object.entries(d.set || {})) was.push(`${REGEL[k]?.[0] || k}: ${wert(s[k])} → ${wert(v)}. ${REGEL[k]?.[1] || ''}`.trim());
+    for (const [id, r] of Object.entries(d.personen || {})) {
+      const alt = L.dienstRegel(s, id).ohne, neu = r?.ohne || [];
+      was.push(`Ausgeblendete Extras bei ${nameOf(id)}: ${alt.join(', ') || 'keine'} → ${neu.join(', ') || 'keine'}.${alt.filter(x => !neu.includes(x)).length ? ` ${nameOf(id)} bekommt dann wieder angezeigt: ${alt.filter(x => !neu.includes(x)).join(', ')}.` : ''}`);
+    }
+  } else if (art === 'person') {
+    const old = row('members', d.id) || {};
+    for (const [k, v] of Object.entries(d.set || {})) was.push(`${PERSON[k]?.[0] || k} bei ${old.name}: ${wert(k === 'role' ? old[k] : k === 'active' || k === 'aufsicht' ? !!old[k] : old[k])} → ${wert(v)}. ${PERSON[k]?.[1] || ''}`.trim());
+  } else if (art === 'krank' || art === 'frei') {
+    const name = nameOf(d.member_id), tage = art === 'krank' ? d.tage : [d.day];
+    was.push(`${name} ist ${art === 'krank' ? 'krank' : 'frei'}: ${tage.map(tagText).join(', ')}${d.title && art === 'frei' ? ` („${d.title}“)` : ''}.`);
+    was.push(art === 'krank' ? 'An diesen Tagen fallen die Dienste aus. Nur Küche, Bad, Wohn- und Esszimmer und Katzen übernehmen andere, zuerst wer öfter krank war.' : 'Die Dienste an dem Tag gehen an die anderen.');
+    was.push('Die Tage zählen nicht in der Quote, die Serie bleibt.');
+    const heute = L.dKey(new Date());
+    if (tage.includes(heute)) {
+      const offen = st.entries.filter(e => e.member_id === d.member_id && L.isDuty(e) && L.isOpen(e) && L.dutyDay(e) === heute);
+      if (offen.length) was.push(`Heute betroffen: ${offen.map(e => e.title).join(', ')}.`);
+    }
+  } else if (art === 'aufsicht') {
+    was.push(`Die App würde ausführen: ${d.method} ${d.path}${d.body && Object.keys(d.body).length ? ` mit ${JSON.stringify(d.body).slice(0, 200)}` : ''}.`);
+  }
+  return was;
+}
+/** Hintergrund für die Admins und für Claudes Einschätzung: Quote, Krankmeldungen, frühere Abstimmungen, Notizen. */
+function hintergrund(byId, memberId) {
+  const st = logicState(), out2 = [], d = new Date(), von = L.dKey(L.noon(d, 30));
+  for (const id of [...new Set([memberId, byId])].filter(Boolean)) {
+    const m = row('members', id);
+    if (!m) continue;
+    const q7 = L.quote(st, id, d, 7), q30 = L.quote(st, id, d, 30);
+    const krank = q.get("select count(*) as n from entries where task_id = 'frei' and status = 'done' and note = 'krank' and member_id = ? and period >= ?", id, von).n;
+    const frei = q.get("select count(*) as n from entries where task_id = 'frei' and status = 'done' and (note is null or note <> 'krank') and member_id = ? and period >= ?", id, von).n;
+    const abst = q.all("select status from antraege where kind = 'abstimmung' and (by = ? or member_id = ?) and created_at >= ?", id, id, L.noon(d, 30).toISOString());
+    const notizen = q.all('select risiko, text from notizen where member_id = ? order by id desc limit 3', id);
+    out2.push(`${m.name}${m.aufsicht ? ' (Admin unter Aufsicht)' : ''}: Quote 7 Tage ${q7.pct ?? '–'} %, 30 Tage ${q30.pct ?? '–'} %${st.sperren?.[id] ? ', gerade rot' : ''}. In 30 Tagen ${krank} Tage krank, ${frei} Tage frei, ${abst.length} Abstimmungen${abst.filter(x => x.status === 'abgelehnt').length ? ` (${abst.filter(x => x.status === 'abgelehnt').length} abgelehnt)` : ''}.${notizen.length ? ` Notizen: ${notizen.map(n => `[${n.risiko}] ${n.text}`).join(' ')}` : ''}`);
+  }
+  return out2;
+}
+/** Claude schätzt die Abstimmung ein (im Hintergrund, kommt nach ein paar Sekunden dazu). */
+export function einschaetzen(id) {
+  setTimeout(async () => {
+    try {
+      const a = out('antraege', row('antraege', id));
+      if (!a || a.status !== 'offen') return;
+      const r = await abstimmungMeinung(a, { infos: String(getMeta('claude_infos') || '') });
+      if (!r) return;
+      patch('antraege', id, { claude: JSON.stringify({ ...r, at: now() }) });
+      emitA(out('antraege', row('antraege', id)));
+    } catch (e) { logError('Abstimmung einschätzen', e); }
+  }, 10).unref?.();
+}
 
 /**
  * Eine Änderung zur Abstimmung stellen. art: regeln | person | krank | frei, member_id: um wen es geht,
@@ -57,10 +142,13 @@ export function vorschlagen(me, { art, member_id, text, daten, freigabe = false 
   const same = q.get("select id from antraege where kind = 'abstimmung' and status = 'offen' and vorschlag = ?", vorschlag);
   if (same) throw new Fail(409, 'Darüber wird schon abgestimmt. Die anderen Admins müssen noch zustimmen.');
   const id = randomUUID().slice(0, 8), stimmen = !freigabe && adminIds().includes(me.id) ? { [me.id]: true } : {};
-  insert('antraege', { id, member_id: member_id || me.id, kind: 'abstimmung', reason: text, status: 'offen', by: me.id, created_at: now(), vorschlag, stimmen: JSON.stringify(stimmen) });
+  let details = null;
+  try { details = JSON.stringify({ was: beschreiben(art, daten), hintergrund: hintergrund(me.id, member_id || me.id) }); } catch (e) { logError('Abstimmung beschreiben', e); }
+  insert('antraege', { id, member_id: member_id || me.id, kind: 'abstimmung', reason: text, status: 'offen', by: me.id, created_at: now(), vorschlag, stimmen: JSON.stringify(stimmen), details });
   log(me, freigabe ? `möchte: ${text} (unter Aufsicht: gilt erst, wenn ein anderer Admin zustimmt)` : `möchte: ${text} (Abstimmung, alle Admins müssen zustimmen)`);
   const a = auswerten(id, me);
   if (a.status === 'offen') {
+    einschaetzen(a.id);
     const s = stand(a);
     notify(s.fehlt, freigabe ? `Freigabe für ${me.name}` : `Abstimmung von ${me.name}`, freigabe ? `${text}. Gilt erst, wenn einer von euch zustimmt.` : `${text}. Gilt erst, wenn alle Admins zustimmen.`);
   }
