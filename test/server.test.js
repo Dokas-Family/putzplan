@@ -836,3 +836,27 @@ test('Admin unter Aufsicht: was ihr selbst nützt, gilt erst, wenn ein anderer A
   assert.ok(r.abstimmung && !r.angenommen && !r.freigabe);
   assert.equal(db.prepare('select aufsicht from members where id = ?').get(MIA).aufsicht, 1);
 });
+
+test('Notizen: Claude hängt sie an, nur Admins lesen, niemand löscht oder ändert sie', async () => {
+  db.prepare('update chat set cost = 0 where member_id = ?').run(LILY); // Monatsgrenze aus einem früheren Test
+  const said = r => (r.changes || []).filter(c => c.t === 'chat').map(c => c.row).find(m => m.role === 'claude')?.text || '';
+  let r = await lily.post('/api/chat', { text: '!notiz' });
+  assert.match(said(r), /Notiz zu Lily/);
+  const n = db.prepare('select * from notizen where member_id = ? order by id desc').get(LILY);
+  assert.match(n.text, /^Am \d\d\.\d\d\.\d{4} \d\d:\d\d Uhr: Probe-Notiz/);
+  assert.match(n.anlass, /im Chat mit Lily: „!notiz“/);
+  // Meldungen landen auch als Notiz
+  await lily.post('/api/chat', { text: '!melden' });
+  assert.ok(db.prepare("select id from notizen where member_id = ? and risiko = 'hoch' and text like '%Gemeldet%'").get(LILY));
+  // Nur Admins lesen sie
+  assert.equal((await lily.get('/api/notizen')).status, 403);
+  assert.ok((await admin.get('/api/notizen')).notizen.some(x => x.id === n.id));
+  // Nie löschen oder ändern, auch nicht über Claudes Datenbank-Werkzeug
+  assert.throws(() => db.prepare('delete from notizen where id = ?').run(n.id), /nie gelöscht/);
+  assert.throws(() => db.prepare("update notizen set text = 'weg' where id = ?").run(n.id), /nie geändert/);
+  r = await admin.post('/api/chat', { text: `!sql delete from notizen where id = ${n.id}` });
+  assert.match(said(r), /Geht nicht|not authorized|nicht/i);
+  r = await lily.post('/api/chat', { text: '!sql select * from notizen' });
+  assert.match(said(r), /Geht nicht|not authorized/i);
+  assert.ok(db.prepare('select id from notizen where id = ?').get(n.id));
+});

@@ -2,7 +2,7 @@
   // Verwaltung für Admins: Aufgaben, Familie, Regeln, Protokoll.
   import * as L from '../../../shared/logic.js';
   import Icon from '../parts/Icon.svelte';
-  import { S, G, mem, mName, post, put } from '../lib/store.svelte.js';
+  import { S, G, mem, mName, post, put, api } from '../lib/store.svelte.js';
   import { open, toast, tryDo, voteMsg } from '../lib/ui.svelte.js';
   import { roomOf, allRooms } from '../lib/rooms.js';
   import TaskEdit from '../sheets/TaskEdit.svelte';
@@ -12,6 +12,9 @@
   import IconPick from '../sheets/IconPick.svelte';
 
   let tab = $state('aufgaben'), search = $state(''), room = $state('alle');
+  // Notizen (nur lesen): werden beim Öffnen des Reiters geladen
+  let notizen = $state.raw([]), notizenDa = $state(false), notizFuer = $state('');
+  $effect(() => { if (tab === 'notizen') api('GET', '/notizen').then(r => { notizen = r.notizen; notizenDa = true; }, e => toast(e.message)); });
   const tasks = $derived(S.tasks.filter(t => !t.proposed_by).sort((a, b) => a.room.localeCompare(b.room) || a.title.localeCompare(b.title)));
   const rooms = $derived([...new Set(tasks.map(t => t.room))]);
   const shown = $derived(tasks.filter(t => (room === 'alle' || t.room === room) && (only === 'alle' || (only === 'dienst' ? t.pflicht && !t.per_person : !t.pflicht && !t.per_person)) && t.title.toLowerCase().includes(search.trim().toLowerCase())));
@@ -61,7 +64,7 @@
     <button class="btn sec sm" onclick={() => { S.tab = 'familie'; scrollTo(0, 0); }}><Icon name="arrow-left" size={16} />Familie</button>
   </div>
   <div class="seg">
-    {#each [['aufgaben', 'Aufgaben'], ['familie', 'Familie'], ['regeln', 'Regeln'], ['protokoll', 'Protokoll']] as [k, l] (k)}<button class:on={tab === k} onclick={() => (tab = k)}>{l}</button>{/each}
+    {#each [['aufgaben', 'Aufgaben'], ['familie', 'Familie'], ['regeln', 'Regeln'], ['protokoll', 'Protokoll'], ['notizen', 'Notizen']] as [k, l] (k)}<button class:on={tab === k} onclick={() => (tab = k)}>{l}</button>{/each}
   </div>
 
   {#if tab === 'aufgaben'}
@@ -156,6 +159,26 @@
       <div class="pick">
         {#each allRooms(S.tasks, S.settings) as name (name)}<button onclick={() => open(IconPick, { room: name })}><Icon name={roomOf(name, S.settings).icon} size={16} /> {name}</button>{/each}
       </div>
+    </section>
+  {:else if tab === 'notizen'}
+    <p class="sub" style="margin-bottom:10px">Was Claude in den Chats aufgefallen ist, mit Zeit, Risiko und Anlass. Nur lesen: Notizen lassen sich nie löschen oder ändern.</p>
+    <div class="pick" style="margin-bottom:10px">
+      <button class:on={notizFuer === ''} onclick={() => (notizFuer = '')}>Alle</button>
+      {#each S.members as m (m.id)}<button class:on={notizFuer === m.id} onclick={() => (notizFuer = m.id)}>{m.emoji} {m.name}</button>{/each}
+    </div>
+    <section class="card list">
+      {#each notizen.filter(n => !notizFuer || n.member_id === notizFuer) as n (n.id)}
+        <div class="row" style="align-items:flex-start">
+          <span class="ava sm">{mem(n.member_id)?.emoji || '🙂'}</span>
+          <div class="grow">
+            <b>{mName(n.member_id)}</b> <span class="chip {n.risiko === 'hoch' ? 'c-bad' : n.risiko === 'mittel' ? 'c-warn' : ''}">Risiko {n.risiko}</span>
+            <div>{n.text}</div>
+            {#if n.anlass}<small>Anlass {n.anlass}</small>{/if}
+          </div>
+        </div>
+      {:else}
+        <p class="empty">{notizenDa ? 'Keine Notizen.' : 'Lädt …'}</p>
+      {/each}
     </section>
   {:else}
     <p class="sub" style="margin-bottom:10px">Was Admins geändert haben, mit Zeit und Person. Vieles lässt sich hier zurücknehmen.</p>

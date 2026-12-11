@@ -856,6 +856,9 @@ on('POST', '/api/log/:id/undo', 'admin', ({ p, me }) => {
   emit('log', row('log', l.id), { adminOnly: true });
 });
 
+/** Admins: Notizen, die Claude zu Personen angehängt hat (nur lesen, nie löschbar). */
+on('GET', '/api/notizen', 'admin', () => ({ notizen: q.all('select * from notizen order by id desc limit 500') }));
+
 // ---------- Push ----------
 on('POST', '/api/push/sub', 'member', ({ body, me }) => {
   const sub = body.sub;

@@ -82,6 +82,17 @@ db.exec(`
     when new.id is not old.id or new.at is not old.at or new.member_id is not old.member_id or new.text is not old.text or new.undo is not old.undo
     begin select raise(abort, 'Das Protokoll wird nie geändert'); end;
 `);
+// Notizen zu Personen (Felix, 11.12.2026): Claude schätzt im Chat das Risiko ein und hält Auffälliges fest
+// (Manipulationsversuche, Mogeln, Beweise löschen lassen). Nur Admins sehen sie in der Verwaltung. Wie das
+// Protokoll lassen sie sich nie löschen oder ändern, auch nicht von Claude: nur Felix direkt am Server.
+db.exec(`
+  create table if not exists notizen (id integer primary key autoincrement, member_id text, at text, risiko text, text text, anlass text, chat_id text, by text);
+  create index if not exists notizen_member on notizen (member_id, id);
+  create trigger if not exists notizen_kein_loeschen before delete on notizen
+    begin select raise(abort, 'Notizen werden nie gelöscht'); end;
+  create trigger if not exists notizen_kein_aendern before update on notizen
+    begin select raise(abort, 'Notizen werden nie geändert'); end;
+`);
 
 const COLS = {
   members: ['id', 'name', 'emoji', 'role', 'w_weekday', 'w_weekend', 'waschtag', 'active', 'pin_hash', 'sort', 'rain', 'titel', 'away_from', 'away_to', 'pin_help', 'ziel_min', 'aufsicht'],
