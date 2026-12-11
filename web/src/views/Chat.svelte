@@ -37,7 +37,7 @@
     try { const r = await api('GET', '/chat/people'); people = r.people; limitEur = r.limit; } catch (e) { toast(e.message); }
   }
   $effect(() => { const id = target; untrack(() => load(id)); });
-  $effect(() => { if (mode === 'alle') untrack(loadPeople); });
+  $effect(() => { if (mode === 'alle') untrack(() => { loadPeople(); scrollTo({ top: 0 }); }); });
   // Neue Nachricht oder Claude tippt: nach unten, solange man ohnehin unten war
   $effect(() => {
     msgs.length; busy;
@@ -114,6 +114,8 @@
 </script>
 
 <div class="narrow chat">
+  <!-- Bleibt oben stehen: Zurück und „Alle Chats“ ohne Hochscrollen (Felix, 11.12.2026) -->
+  <div class="chead">
   <div class="top">
     {#if !own}<button class="icb" onclick={() => { who = null; mode = 'alle'; }} aria-label="Zurück"><Icon name="arrow-left" size={18} /></button>{/if}
     <span class="cav sys big">✨</span>
@@ -128,6 +130,7 @@
       <button class:on={mode === 'alle'} onclick={() => (mode = 'alle')}>Alle Chats</button>
     </div>
   {/if}
+  </div>
 
   {#if mode === 'alle'}
     <section class="card list">
