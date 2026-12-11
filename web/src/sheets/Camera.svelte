@@ -5,16 +5,18 @@
   import Icon from '../parts/Icon.svelte';
   import { G } from '../lib/store.svelte.js';
   import { toast } from '../lib/ui.svelte.js';
-  let { label, kind = 'before', noVideo = false, close } = $props();
+  let { label, kind = 'before', noVideo = false, minSek = 0, close } = $props();
   let video = $state(), stream = $state.raw(null), error = $state(''), shot = $state.raw(null);
-  let mode = $state('foto'), rec = $state.raw(null), secs = $state(0), torch = $state(false), torchOk = $state(false);
+  // svelte-ignore state_referenced_locally
+  let mode = $state(minSek && videoType() ? 'video' : 'foto'), rec = $state.raw(null), secs = $state(0), torch = $state(false), torchOk = $state(false);
   let facing = 'environment', fakeTimer;
-  const dev = import.meta.env.DEV, MAX = 15;
+  // svelte-ignore state_referenced_locally
+  const dev = import.meta.env.DEV, MAX = minSek ? minSek + 30 : 15;
   const two = n => String(n).padStart(2, '0');
   const TYPES = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
   const videoType = () => (typeof MediaRecorder === 'undefined' ? null : TYPES.find(t => MediaRecorder.isTypeSupported(t)) || null);
   // svelte-ignore state_referenced_locally
-  const canVideo = !!videoType() && kind !== 'beweis' && !noVideo; // Nachweis für Claude und Foto-Aufgabe: nur Foto
+  const canVideo = !!videoType() && kind !== 'beweis' && (!noVideo || !!minSek); // Nachweis für Claude und Foto-Aufgabe: nur Foto
   const TAG = { before: 'VORHER', after: 'NACHHER', beweis: 'NACHWEIS' };
 
   async function start() {
@@ -77,6 +79,7 @@
   }
   function finishRec() {
     if (!rec || rec.r.state !== 'recording') return;
+    if (minSek && secs < minSek && secs < MAX) return toast(`Noch ${minSek - secs} Sekunden. Zeig das Ergebnis genau: Türen und Deckel auf, alles drin.`);
     clearInterval(rec.t);
     rec.frame = still(video, video.videoWidth, video.videoHeight); // letztes Bild wird das Foto
     rec.r.stop();
@@ -113,10 +116,13 @@
     {:else}
       <!-- svelte-ignore a11y_media_has_caption -->
       <video bind:this={video} autoplay playsinline muted></video>
-      {#if rec}<div class="recbar"><i></i>{two(Math.floor(secs / 60))}:{two(secs % 60)} / 0:{MAX}</div>{/if}
+      {#if rec}<div class="recbar"><i></i>{two(Math.floor(secs / 60))}:{two(secs % 60)} {minSek && secs < minSek ? `· noch ${minSek - secs} s` : `/ ${two(Math.floor(MAX / 60))}:${two(MAX % 60)}`}</div>{/if}
     {/if}
   </div>
-  {#if !shot && !error && canVideo && !rec}
+  {#if minSek && !shot && !error && !rec}
+    <p class="vhint">Nachher als Video, mindestens {minSek} Sekunden. Zeig das Ergebnis genau: Türen und Deckel auf, alles, was erledigt ist.</p>
+  {/if}
+  {#if !shot && !error && canVideo && !rec && !minSek}
     <div class="modes">
       <button class:on={mode === 'foto'} onclick={() => (mode = 'foto')}><Icon name="camera" size={16} />Foto</button>
       <button class:on={mode === 'video'} onclick={() => (mode = 'video')}><Icon name="video" size={16} />Video</button>

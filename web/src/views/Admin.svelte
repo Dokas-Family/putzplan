@@ -35,7 +35,7 @@
   const toggleRoom = (id, room) => { const o = rg(id).ohne; setRg(id, { ohne: o.includes(room) ? o.filter(x => x !== room) : [...o, room] }); };
   const norm = o => JSON.stringify(Object.keys(o || {}).sort().map(id => { const r = L.dienstRegel({ dienst_regeln: o }, id); return [id, [...r.ohne].sort(), r.anzahl, r.mehr]; }).filter(([, o2, a, m]) => o2.length || a || m !== 1));
   const regelnDirty = $derived(norm(rules.dienst_regeln) !== norm(S.settings.dienst_regeln));
-  const dirty = $derived(regelnDirty || ['tagesziel', 'ziel_gross', 'ziel_klein', 'min_minutes', 'review_first', 'koch_regel', 'erinnerung', 'dienste', 'extras_sperre', 'claude_aktiv', 'claude_prueft'].some(k => rules[k] !== S.settings[k]));
+  const dirty = $derived(regelnDirty || ['tagesziel', 'ziel_gross', 'ziel_klein', 'min_minutes', 'review_first', 'koch_regel', 'erinnerung', 'dienste', 'extras_sperre', 'claude_aktiv', 'claude_prueft', 'video_pflicht'].some(k => rules[k] !== S.settings[k]));
   // Regeln gelten erst, wenn alle Admins zugestimmt haben: bis dahin wieder die geltenden zeigen
   async function saveRules() {
     let r;
@@ -130,6 +130,7 @@
       <div class="row"><span class="icb"><Icon name="cooking-pot" /></span><span class="grow"><b>Wer kocht, räumt auf</b><small>Knopf unter „Extra“</small></span>{@render sw(rules.koch_regel, () => (rules.koch_regel = !rules.koch_regel), 'Koch-Regel')}</div>
       <div class="row"><span class="icb"><Icon name="sparkles" /></span><span class="grow"><b>Claude kommentiert neue Fotos</b><small>{S.claude ? 'Kurz nach jedem Abhaken, mit Benachrichtigung an die Person' : 'Auf dem Server ist noch kein Claude-Schlüssel eingetragen'}</small></span>{@render sw(rules.claude_aktiv, () => (rules.claude_aktiv = !rules.claude_aktiv), 'Claude kommentiert')}</div>
       {#if rules.claude_aktiv}<div class="row"><span class="icb"><Icon name="badge-check" /></span><span class="grow"><b>Claude darf abhaken</b><small>Was eindeutig passt, gilt als geprüft. Zurückgeben oder ablehnen bleibt bei euch.</small></span>{@render sw(rules.claude_prueft, () => (rules.claude_prueft = !rules.claude_prueft), 'Claude darf abhaken')}</div>{/if}
+      <div class="row"><span class="icb"><Icon name="video" /></span><span class="grow"><b>Nachher als Video (30 Sekunden)</b><small>Gegen Fake-Fotos: Wer abhakt, filmt das Ergebnis. Ohne Video zählt es nur halb.</small></span>{@render sw(rules.video_pflicht, () => (rules.video_pflicht = !rules.video_pflicht), 'Video-Pflicht')}</div>
       <div class="row"><span class="icb"><Icon name="bell" /></span><span class="grow"><b>Erinnerung um 17 Uhr</b><small>{rules.dienste ? 'wenn noch Dienste offen sind' : 'wenn noch Punkte zum Tagesziel fehlen'}</small></span>{@render sw(rules.erinnerung, () => (rules.erinnerung = !rules.erinnerung), 'Erinnerung')}</div>
     </section>
     {#if rules.dienste}

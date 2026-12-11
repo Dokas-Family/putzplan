@@ -1,12 +1,14 @@
 // Abläufe, die aus mehreren Schritten bestehen: Team wählen, Foto (oder Video) machen, speichern.
 import { S, G, post, del, mName, apply } from './store.svelte.js';
 import { open, toast, rain, tryDo } from './ui.svelte.js';
-import { DEFAULT_RAIN } from '../../../shared/logic.js';
+import { DEFAULT_RAIN, VIDEO_SEK } from '../../../shared/logic.js';
 import Team from '../sheets/Team.svelte';
 import Camera from '../sheets/Camera.svelte';
 import FotoVorschlag from '../sheets/FotoVorschlag.svelte';
 
-const shoot = (label, kind) => open(Camera, { label, kind }, true);
+// Video-Pflicht (Felix, 11.12.2026): das Nachher ist dann ein Video von mindestens VIDEO_SEK Sekunden
+const pflicht = () => (S.settings.video_pflicht ? VIDEO_SEK : 0);
+const shoot = (label, kind) => open(Camera, { label, kind, minSek: kind === 'after' ? pflicht() : 0 }, true);
 const CHEERS = ['Mega!', 'Stark gemacht!', 'Sauber!', 'Du rockst!', 'Haken dran!'];
 const photoOnly = img => ({ photo: img.photo, thumb: img.thumb });
 
@@ -44,7 +46,7 @@ export async function finish(e) {
   let res;
   if (await tryDo(async () => { res = await post(`/entries/${e.id}/finish`, photoOnly(img)); })) {
     rain(G.me?.rain || DEFAULT_RAIN);
-    toast(`${CHEERS[Math.floor(Math.random() * CHEERS.length)]} +${res.points} Punkte`);
+    toast(CHEERS[Math.floor(Math.random() * CHEERS.length)]);
     await sendVideo(e.id, 'after', img.video);
   }
 }
@@ -59,8 +61,9 @@ export async function fotoWeiter(e, neu = false) {
   if (neu || !e.after_photo || !e.ai?.vorschlag && !e.ai?.wartet) {
     const wait = (+S.settings.min_minutes || 0) * 60e3 - (Date.now() - new Date(e.before_at));
     if (wait > 0) return toast(`So schnell? Noch ${Math.ceil(wait / 60e3)} Min. Erst machen, dann Foto!`);
-    const img = await open(Camera, { label: 'Foto-Aufgabe: so sieht es jetzt aus', kind: 'after', noVideo: true }, true);
+    const img = await open(Camera, { label: 'Foto-Aufgabe: so sieht es jetzt aus', kind: 'after', noVideo: !pflicht(), minSek: pflicht() }, true);
     if (!img || !(await tryDo(() => post(`/foto/${e.id}/nachher`, photoOnly(img))))) return;
+    if (img.video) await sendVideo(e.id, 'after', img.video);
   }
   if ((await open(FotoVorschlag, { id: e.id })) === 'nochmal') return fotoWeiter(e, true);
 }

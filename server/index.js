@@ -7,7 +7,9 @@ import { row, out, patch, photoFile, videoFile, saveVideo, delVideo, inviteCode,
 import { seedIfEmpty } from './seed.js';
 import { startJobs } from './push.js';
 import { initPlan, ensurePlan, fixDays, seedRegeln } from './plan.js';
-import { involved } from '../shared/logic.js';
+import { involved, videoPflicht, VIDEO_SEK } from '../shared/logic.js';
+import { dauer } from './reviewer.js';
+import { settings } from './db.js';
 import './api.js';
 
 const PORT = +process.env.PORT || 8080;
@@ -74,6 +76,11 @@ async function upload(req, res, id, url) {
     req.on('error', reject);
   });
   const name = saveVideo(`${e.id}-${step === 'before' ? 'vv' : 'nv'}${Date.now().toString(36)}`, buf);
+  // Video-Pflicht: das Nachher-Video muss lang genug sein (2 Sekunden Spielraum)
+  if (step === 'after' && videoPflicht(settings(), e)) {
+    const sek = await dauer(name);
+    if (sek != null && sek < VIDEO_SEK - 2) { delVideo(name); throw new Fail(400, `Das Video ist nur ${Math.round(sek)} Sekunden lang. Es müssen mindestens ${VIDEO_SEK} Sekunden sein.`); }
+  }
   const old = e[`${step}_video`];
   const { changes } = collect(() => { patch('entries', e.id, { [`${step}_video`]: name }); emit('entries', row('entries', e.id)); });
   if (old && old !== name) delVideo(old);

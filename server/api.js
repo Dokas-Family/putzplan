@@ -800,7 +800,7 @@ function checkBereich(m, taskId) {
   if (t?.per_person && !L.darfBereich(settings(), m.id, t.room)) throw new Fail(400, `${m.name} bekommt keine Dienste im Bereich ${t.room} (Regel unter Verwaltung → Regeln)`);
 }
 /** Die Regeln (alles unter Verwaltung › Regeln außer den Raum-Symbolen) ändern sich nur per Abstimmung aller Admins. */
-const REGEL_TEXT = { tagesziel: 'Tagesziel', ziel_gross: 'Mindestziel Erwachsene', ziel_klein: 'Mindestziel Kinder', min_minutes: 'Mindestzeit zwischen den Fotos', koch_regel: '„Wer kocht, räumt auf“', review_first: 'Punkte erst nach dem Prüfen', erinnerung: 'Erinnerungen', dienste: 'Dienstplan', extras_sperre: 'Extras erst nach den Diensten', claude_aktiv: 'Claude', claude_prueft: 'Claude prüft Fotos' };
+const REGEL_TEXT = { tagesziel: 'Tagesziel', ziel_gross: 'Mindestziel Erwachsene', ziel_klein: 'Mindestziel Kinder', min_minutes: 'Mindestzeit zwischen den Fotos', koch_regel: '„Wer kocht, räumt auf“', review_first: 'Punkte erst nach dem Prüfen', erinnerung: 'Erinnerungen', dienste: 'Dienstplan', extras_sperre: 'Extras erst nach den Diensten', video_pflicht: 'Nachher als Video (30 Sekunden)', claude_aktiv: 'Claude', claude_prueft: 'Claude prüft Fotos' };
 const an = v => (v === true ? 'an' : v === false ? 'aus' : String(v ?? '-'));
 function regelnText(s, set, personen) {
   const bits = Object.entries(set).map(([k, v]) => `${REGEL_TEXT[k] || k} ${an(s[k])} → ${an(v)}`);
@@ -816,6 +816,7 @@ on('PUT', '/api/settings', 'admin', ({ body, me }) => {
     koch_regel: body.koch_regel ?? s.koch_regel ? true : false, review_first: body.review_first ?? s.review_first ? true : false, erinnerung: body.erinnerung ?? s.erinnerung ? true : false, rooms,
     dienste: body.dienste ?? s.dienste ? true : false, extras_sperre: body.extras_sperre ?? s.extras_sperre ? true : false,
     claude_aktiv: body.claude_aktiv ?? s.claude_aktiv ? true : false, claude_prueft: body.claude_prueft ?? s.claude_prueft ? true : false,
+    video_pflicht: body.video_pflicht ?? s.video_pflicht ? true : false,
     dienst_regeln: cleanRegeln(body.dienst_regeln, s.dienst_regeln),
   };
   const set = {}, personen = {}, same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -837,6 +838,7 @@ wennAngenommen('regeln', ({ set, personen }, wer, a) => {
   for (const [id, r] of Object.entries(personen || {})) if (r) dr[id] = r; else delete dr[id];
   const next = { ...s, ...set, dienst_regeln: dr };
   delete next.plan_start;
+  if (set?.video_pflicht && !s.video_pflicht) setMeta('video_pflicht_seit', now()); // gilt für alles, was ab jetzt abgehakt wird
   setMeta('settings', next);
   if (next.dienste && !s.dienste) { setMeta('plan_start', null); initPlan(); ensurePlan(); } // wieder eingeschaltet: neu beginnen
   if (!next.dienste && s.dienste) takeBack(); // ausgeschaltet: Unangefangenes von heute wieder einsammeln

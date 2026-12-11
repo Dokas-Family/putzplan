@@ -1002,3 +1002,11 @@ test('Joker: nur mit goldener Woche, Dienst zählt dann nicht', async () => {
   const r = await mia.post(`/api/entries/${e.id}/joker`);
   assert.ok([400, 403].includes(r.status), 'ohne goldene Woche kein Joker');
 });
+
+test('Video-Pflicht: gilt für Dienste und Extras, nicht für Belohnungen', async () => {
+  const L = await import('../shared/logic.js');
+  assert.equal(L.videoPflicht({ video_pflicht: true }, { task_id: 't1' }), true);
+  assert.equal(L.videoPflicht({ video_pflicht: true }, { task_id: 'adhoc' }), true);
+  assert.equal(L.videoPflicht({ video_pflicht: true }, { task_id: 'bonus' }), false);
+  assert.equal(L.videoPflicht({ video_pflicht: false }, { task_id: 't1' }), false);
+});

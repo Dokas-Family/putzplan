@@ -14,6 +14,7 @@ import { q, row, out, insert, patch, getMeta, setMeta, settings, photoFile, vide
 import { emit, now, logError } from './core.js';
 import { notify } from './push.js';
 import * as L from '../shared/logic.js';
+import { strafe, punkteVon } from './quote.js';
 
 export const MODEL = process.env.CLAUDE_MODEL || 'claude-opus-5-5';
 const DELAY = +process.env.CLAUDE_DELAY_MS || 90_000;
@@ -62,6 +63,7 @@ Dein Urteil ist nur für die Admins, die Person sieht es nicht. Bei "passt" hakt
 - "passt": Vorher und Nachher zeigen dieselbe Stelle, und der Unterschied ist klar zu sehen: Die Aufgabe ist sichtbar erledigt. Nur dann.
 - "nachbessern": Man sieht deutlich, dass noch etwas fehlt, oder vorher und nachher sind praktisch gleich.
 - "unklar": alles dazwischen. Zum Beispiel: andere Stelle oder anderer Blickwinkel, sodass man den Unterschied nicht vergleichen kann; zu dunkel, verwackelt oder unscharf; nur ein Daumen, ein Display oder eine geschlossene Tür; nur ein Teil der Aufgabe zu sehen; du müsstest „großzügig“ sein oder „wird schon stimmen“ denken. Dann entscheiden die Admins.
+Fake-Beweise erkennen (Felix, 11.12.2026: es wurde gemogelt, z. B. Trockner nur zugemacht, ohne Wäsche umzuräumen, oder Müllsack nur beiseite gestellt): Ein Beweis muss das ERGEBNIS zeigen. Geschlossene Trockner-, Waschmaschinen- oder Spülmaschinentüren, geschlossene Mülleimer, ein Sack, der nur woanders steht, nur Boden, Füße, Decke oder ein Display, ein anderer Ort als vorher oder ein Video, das wegschwenkt, bevor man das Ergebnis sieht: dann nie „passt“. Sieht es nach Täuschung aus, nimm „nachbessern“ und beginne den Grund mit „Verdacht auf Täuschung:“. Beim Nachher-Video gilt: Trockner offen und voll, Waschmaschine offen und leer, Müll sichtbar sortiert oder Eimer leer mit neuem Beutel, Spülmaschine offen.
 "grund" ist ein kurzer sachlicher Satz für die Admins. "emoji" ist eine Reaktion aus ❤️ 👏 😍 🔥 😂 🤢 🙈 oder leer.`;
 
 const REPLY = `Jetzt antwortest du in den Kommentaren unter einem Eintrag. Der Kommentar, auf den du antwortest, ist mit >> markiert.
@@ -144,12 +146,24 @@ const exec = promisify(execFile);
  * Standbilder aus einem Video, damit Claude es „sieht“ (die API nimmt keine Videos): höchstens 6, alle 2,5 Sekunden,
  * lange Seite 640 Pixel. Das kostet pro Video grob einen Cent. Ohne ffmpeg gibt es keine.
  */
+/** Länge eines Videos in Sekunden (ffprobe), null wenn unbekannt. */
+export async function dauer(name) {
+  const f = videoFile(name);
+  if (!f || !existsSync(f)) return null;
+  try {
+    const { stdout } = await exec('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', f], { timeout: 15_000 });
+    const n = parseFloat(stdout);
+    return Number.isFinite(n) ? n : null;
+  } catch (err) { logError('Videolänge', err); return null; }
+}
 export async function frames(name) {
   const f = videoFile(name);
   if (!f || !existsSync(f)) return [];
   const dir = mkdtempSync(join(tmpdir(), 'pp-bilder-'));
+  // gleichmäßig über das ganze Video verteilt (bei 30 Sekunden alle 5 Sekunden), damit Claude den Ablauf sieht
+  const fps = Math.max(0.1, Math.min(0.4, 6 / ((await dauer(name)) || 15))).toFixed(3);
   try {
-    await exec('ffmpeg', ['-v', 'error', '-i', f, '-vf', "fps=0.4,scale='if(gt(iw,ih),640,-2)':'if(gt(iw,ih),-2,640)'", '-frames:v', '6', '-q:v', '6', join(dir, 'b%02d.jpg')], { timeout: 30_000 });
+    await exec('ffmpeg', ['-v', 'error', '-i', f, '-vf', "fps=" + fps + ",scale='if(gt(iw,ih),640,-2)':'if(gt(iw,ih),-2,640)'", '-frames:v', '6', '-q:v', '6', join(dir, 'b%02d.jpg')], { timeout: 30_000 });
     return readdirSync(dir).sort().map(x => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: readFileSync(join(dir, x)).toString('base64') } }));
   } catch (err) { logError('Standbilder', err); return []; }
   finally { rmSync(dir, { recursive: true, force: true }); }
@@ -160,7 +174,7 @@ async function media(e) {
   const list = [];
   for (const [k, label] of [['before', 'Vorher'], ['after', 'Nachher']]) {
     const v = e[k + '_video'] ? await frames(e[k + '_video']) : [];
-    if (v.length) list.push({ type: 'text', text: `${label}-Video, ${v.length} Standbilder im Abstand von 2,5 Sekunden:` }, ...v, { type: 'text', text: `${label}-Foto (das letzte Bild des Videos, oft verwackelt):` }, photo(e[k + '_photo']));
+    if (v.length) list.push({ type: 'text', text: `${label}-Video, ${v.length} Standbilder gleichmäßig über das ganze Video verteilt:` }, ...v, { type: 'text', text: `${label}-Foto (das letzte Bild des Videos, oft verwackelt):` }, photo(e[k + '_photo']));
     else list.push({ type: 'text', text: `${label}${e[k + '_video'] ? ' (dazu gibt es ein Video, das du nicht siehst)' : ''}:` }, photo(e[k + '_photo']));
   }
   return list;
@@ -198,6 +212,7 @@ function say(e, text, { replyTo = null, to = [], title = 'Claude ✨' } = {}) {
 /** Einen Eintrag ansehen. force: auch wenn Claude ihn schon gesehen hat (Admins: „Claude fragen“). */
 export async function review(id, { force = false } = {}) {
   let e = out('entries', row('entries', id));
+  if (await ohneVideo(e, force)) return null;
   if (!reviewerReady() || !e || e.status !== 'done' || L.ADMIN_KINDS.has(e.task_id) || !hasPhotos(e)) return null;
   if ((e.ai?.at && !force) || countToday() >= PER_DAY) return null;
   if (!force && saidSomething(e.id)) return null; // schon kommentiert (z. B. von Hand nachgeholt): nicht doppelt
@@ -232,6 +247,25 @@ export async function review(id, { force = false } = {}) {
     emit('log', row('log', Number(res.lastInsertRowid)), { adminOnly: true });
   }
   return ai;
+}
+
+/**
+ * Video-Pflicht (Felix, 11.12.2026): Kommt zu einem Nachher kein Video, zählt der Eintrag als nur teilweise gemacht
+ * (halbe Strafe, nachbessern mit Video). Das Video lädt nach dem Foto hoch: erst nach 5 Minuten ohne Video greift das.
+ */
+async function ohneVideo(e, force) {
+  const seit = getMeta('video_pflicht_seit');
+  if (!e || e.status !== 'done' || !seit || e.after_at < seit || e.after_video || !L.videoPflicht(settings(), e)) return false;
+  if (!force && Date.now() - new Date(e.after_at) < 5 * 60_000) { later(e.id, 120_000, () => review(e.id)); return true; }
+  if (e.review) return true;
+  const n = Math.ceil(punkteVon(e) / 2);
+  patch('entries', e.id, { review: 'nach', review_note: `Kein Nachher-Video. Bitte das Ergebnis ${L.VIDEO_SEK} Sekunden lang filmen.`, ai: { at: now(), urteil: 'nachbessern', grund: 'Kein Nachher-Video, obwohl Video-Pflicht gilt' } });
+  strafe(e, n, `Ohne Video: ${e.title}`, { melden: false });
+  emit('entries', row('entries', e.id));
+  notify([e.member_id, ...(e.helpers || [])], 'Video fehlt', `„${e.title}“: Ohne Video zählt es nur halb und kostet Gold. Filme das Ergebnis ${L.VIDEO_SEK} Sekunden lang nach.`);
+  const res = q.run('insert into log (at, member_id, text, undo) values (?, ?, ?, ?)', now(), L.SYSTEM.id, `hat „${e.title}“ von ${nameOf(e.member_id)} als nur teilweise gewertet: kein Nachher-Video trotz Video-Pflicht (−${n} P Strafe)`, JSON.stringify([{ t: 'entries', id: e.id, patch: { review: null, review_note: null } }]));
+  emit('log', row('log', Number(res.lastInsertRowid)), { adminOnly: true });
+  return true;
 }
 
 /** Probelauf aus der Konsole: was Claude zu einem Eintrag sagen würde, ohne etwas zu posten oder zu ändern. */
