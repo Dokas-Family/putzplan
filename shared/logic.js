@@ -27,7 +27,7 @@ export const ROLES = { admin: 'Admin', mitglied: 'Mitglied', kind: 'Kind' };
 export const REACTS = ['❤️', '👏', '😍', '🔥', '😂', '🤢', '🙈'];
 export const DEFAULT_SETTINGS = { min_minutes: 2, koch_regel: true, tagesziel: 10, ziel_gross: 10, ziel_klein: 6, review_first: false, erinnerung: true, dienste: true, extras_sperre: false, claude_aktiv: true, claude_prueft: true, video_pflicht: false, rooms: {}, dienst_regeln: {} };
 /** Video-Pflicht (Felix, 11.12.2026, gegen Fake-Fotos): das Nachher ist ein Video von mindestens so vielen Sekunden. */
-export const VIDEO_SEK = 10; // Felix, 11.12.2026: 10 statt 30 Sekunden
+export const VIDEO_SEK = 5; // Felix, 11.12.2026: mindestens 5 Sekunden
 /** Videos sollen höchstens 30 Sekunden lang sein, im Notfall bis 1 Minute (dann endet die Aufnahme von selbst). */
 export const VIDEO_SOLL = 30, VIDEO_NOTFALL = 60;
 export const videoPflicht = (settings, e) => !!settings?.video_pflicht && !!e && !ADMIN_KINDS.has(e.task_id);

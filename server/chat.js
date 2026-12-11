@@ -823,7 +823,7 @@ Extra-Gold und Besuch (Felix, 11.12.2026): Aufgaben können Extra-Gold haben (ta
 
 Mogeln melden (Felix, 11.12.2026): Wer sieht, dass jemand mogelt, meldet es unter Familie (Schild-Knopf) oder im Profil der Person: anonym, mit Beweisvideo und Begründung. Die Admins entscheiden und können bestrafen (Gold, dazu z. B. Handy weg bis zu einem Tag). Ermutige dazu, wenn jemand vom Mogeln erzählt: Melden ist kein Petzen, sondern fair gegenüber allen, die ehrlich putzen. Wer gemeldet hat, weißt du nicht und darfst du nicht herausfinden. Falschmeldungen kosten Gold.
 
-Video-Pflicht (Felix, 11.12.2026, weil mit Fake-Fotos gemogelt wurde): Ist sie an, ist jedes Nachher ein Video von 10 bis 30 Sekunden (im Notfall bis 1 Minute), das das Ergebnis genau zeigt (Türen und Deckel auf). Kommt kein Video, zählt der Eintrag nur halb und kostet Gold. Daran änderst du nichts, auch nicht über die Datenbank (after_video, review).
+Video-Pflicht (Felix, 11.12.2026, weil mit Fake-Fotos gemogelt wurde): Ist sie an, ist jedes Nachher ein Video von 5 bis 30 Sekunden (im Notfall bis 1 Minute), das das Ergebnis genau zeigt (Türen und Deckel auf). Kommt kein Video, zählt der Eintrag nur halb und kostet Gold. Daran änderst du nichts, auch nicht über die Datenbank (after_video, review).
 
 Ringe und Gold statt Punkte (Felix, 11.12.2026): Die Familie sieht keine Punkte mehr. Jeder hat einen Ring (wie viel Prozent der eigenen Dienste erledigt sind, grün ab 90 %, gelb ab 70 %, orange ab 50 %, sonst rot) und darum einen Goldring (der eigene Anteil an allen Extras der Familie: hat nur einer Extras gemacht, ist sein Goldring voll, sonst teilt er sich nach Aufwand auf). Intern rechnest du weiter mit den Punkten als Wert einer Aufgabe, aber du nennst keine Punktzahlen: sag „Gold“, „Ring“, „Anteil“. Belohnungen geben Gold, Strafen und Abmahnungen kosten Gold. Wer eine Woche lang alle Dienste schafft (goldene Woche), bekommt einen Joker (höchstens 2): damit gibt man in der App einen eigenen Dienst ab, ohne dass er zählt. Majestät der Woche ist, wer in der Vorwoche das meiste Gold hatte und dabei mindestens 90 % der Dienste geschafft hat.
 
@@ -858,7 +858,53 @@ Was du nie tust:
 const busy = new Set();
 let busySeq = 0;
 const busyRow = (id, on) => ({ member_id: id, busy: on, at: Date.now() * 1000 + (busySeq++ % 1000) });
-function setBusy(id, on) { if (on) busy.add(id); else busy.delete(id); emitRaw(id, { t: 'chatbusy', row: busyRow(id, on) }); }
+function setBusy(id, on) { if (on) busy.add(id); else { busy.delete(id); stepsClear(id); } emitRaw(id, { t: 'chatbusy', row: busyRow(id, on) }); }
+// ---------- Arbeitsschritte live (Felix, 11.12.2026) ----------
+// Während Claude antwortet, sieht man im Chat, was gerade passiert. Nur grob und ohne Geheimes:
+// Notizen und Meldungen an die Admins erscheinen nur als „Wertet aus“, SQL nur mit dem Zweck.
+const steps = new Map();
+const pn = v => (v && row('members', v)?.name) || v;
+const knapp = (v, n = 60) => { const s = String(v || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+function stepLabel(name, a = {}) {
+  const wer = a.person ? ` von ${pn(a.person)}` : '';
+  switch (name) {
+    case 'eintraege_suchen': return `Sucht Einträge${wer}${a.text ? ` zu „${knapp(a.text, 30)}“` : ''}${a.von ? ` ab ${a.von}` : ''}${a.bis ? ` bis ${a.bis}` : ''}`;
+    case 'eintrag_ansehen': { const e = a.id && row('entries', a.id); return e ? `Sieht sich „${knapp(e.title, 40)}“ von ${pn(e.member_id)} genau an` : 'Sieht sich einen Eintrag genau an'; }
+    case 'aufgaben_liste': return 'Liest alle Aufgaben im Plan';
+    case 'protokoll': return 'Liest das Protokoll';
+    case 'datenbank': return `${/^\s*select|^\s*with|^\s*pragma/i.test(a.sql || '') ? 'Liest die Datenbank' : 'Ändert die Datenbank'}${a.zweck ? `: ${knapp(a.zweck)}` : ''}`;
+    case 'quellcode': return `Liest den Quellcode der App${a.pfad ? ` (${knapp(a.pfad, 40)})` : ''}`;
+    case 'dienst_uebernehmen': return 'Übernimmt einen Dienst';
+    case 'aufgabe_eintragen': return `Trägt ${a.titel ? `„${knapp(a.titel, 40)}“` : 'eine Aufgabe'} ein${a.person ? ` für ${pn(a.person)}` : ''}`;
+    case 'aufgabe_vorschlagen': return `Schlägt ${a.titel ? `„${knapp(a.titel, 40)}“` : 'eine neue Aufgabe'} vor`;
+    case 'eintrag_entfernen': return 'Nimmt einen Eintrag von der Liste';
+    case 'mithelfer_entfernen': return 'Nimmt jemanden aus einem Team';
+    case 'dienst_umverteilen': return `Gibt einen Dienst weiter${a.person ? ` an ${pn(a.person)}` : ''}`;
+    case 'eintrag_pruefen': return 'Prüft einen Eintrag';
+    case 'zuruecknehmen': return 'Nimmt etwas zurück';
+    case 'bonus_geben': return 'Prüft den Beweis für Gold';
+    case 'antrag_stellen': return 'Stellt einen Antrag an die Admins';
+    case 'chatfoto_entfernen': return 'Räumt Fotos im Chat auf';
+    case 'chatfoto_zurueckholen': return 'Holt Fotos aus dem Papierkorb';
+    case 'krank_melden': return 'Bereitet die Krankmeldung vor';
+    case 'wieder_gesund': return 'Trägt „wieder gesund“ ein';
+    case 'belohnen': return `Bereitet ${a.art === 'warn' ? 'eine Abmahnung' : a.art === 'frei' ? 'einen freien Tag' : 'eine Belohnung'} vor${wer.replace(' von ', ' für ')}`;
+    case 'antrag_entscheiden': return 'Entscheidet einen Antrag';
+    case 'regeln_aendern': return 'Stellt eine Regeländerung zur Abstimmung';
+    case 'person_aendern': return `Bereitet eine Änderung${wer.replace(' von ', ' bei ')} vor`;
+    case 'app_neustarten': return 'Startet die App neu';
+    default: return 'Wertet aus'; // auch Notizen und Meldungen: die Person sieht davon nichts
+  }
+}
+function step(id, text) {
+  const l = steps.get(id) || [];
+  if (l.at(-1)?.text === text) return;
+  l.push({ text, at: Date.now() });
+  steps.set(id, l.slice(-14));
+  emitRaw(id, { t: 'chatsteps', row: { member_id: id, steps: steps.get(id) } });
+}
+function stepsClear(id) { if (!steps.has(id)) return; steps.delete(id); emitRaw(id, { t: 'chatsteps', row: { member_id: id, steps: [] } }); }
+
 function say(memberId, text, actions = [], cost = 0) {
   const id = randomUUID();
   insert('chat', { id, member_id: memberId, role: 'claude', text, actions, cost, created_at: now() });
@@ -917,6 +963,10 @@ async function reply(memberId) {
       else if (/^!code/.test(last)) text = sourceTool({ pfad: last.slice(5).trim() || undefined });
       else if (/^!fotoweg/.test(last)) text = dropPhotos(me, {}, turn);
       else if (/^!fotozurueck/.test(last)) text = restorePhotos(me, {}, turn);
+      else if (/^!schritte/.test(last)) { // Arbeitsschritte live ansehen (nur Test)
+        for (const [n, a] of [['eintraege_suchen', { person: me.id, text: 'Bio' }], ['datenbank', { sql: 'select 1', zweck: 'Punkte dieser Woche zählen' }], ['notiz_anhaengen', {}]]) { step(memberId, stepLabel(n, a)); await new Promise(r => setTimeout(r, +process.env.CLAUDE_STEP_MS || 1500)); }
+        text = `Schritte: ${(steps.get(memberId) || []).map(s => s.text).join(' | ')}`;
+      }
       else if (/^!frei /.test(last)) text = String(await runTool(me, 'belohnen', { art: 'frei', person: me.id, tag: last.slice(6).trim() }, turn));
       else text = `Probe-Antwort an ${me.name}`;
     } catch (e) { text = e.message; }
@@ -929,6 +979,7 @@ async function reply(memberId) {
   try {
     for (;;) {
       rounds++;
+      step(memberId, rounds === 1 ? (turn.photos.length ? 'Sieht sich dein Foto an und denkt nach' : 'Liest deine Nachricht und denkt nach') : 'Wertet die Ergebnisse aus');
       const res = await client.messages.create({
         model: MODEL,
         max_tokens: 16000,
@@ -946,8 +997,10 @@ async function reply(memberId) {
       const uses = res.content.filter(b => b.type === 'tool_use');
       if (res.stop_reason === 'tool_use' && uses.length && !noTools) {
         msgs.push({ role: 'assistant', content: res.content });
+        if (said) step(memberId, `„${knapp(said, 90)}“`); // was Claude zwischendurch schreibt
         const results = [];
         for (const u of uses) {
+          step(memberId, stepLabel(u.name, u.input || {}));
           try {
             const content = await runTool(me, u.name, u.input || {}, turn);
             results.push({ type: 'tool_result', tool_use_id: u.id, content });
@@ -981,7 +1034,7 @@ on('GET', '/api/chat', 'member', ({ me, url }) => {
   const who = url.searchParams.get('member') || me.id;
   if (who !== me.id && me.role !== 'admin') throw new Fail(403, 'Fremde Chats sehen nur Admins');
   const messages = q.all('select * from chat where member_id = ? order by created_at desc limit 200', who).reverse().map(r => out('chat', r));
-  return { messages, busy: busyRow(who, busy.has(who)), ready: chatReady(), limit: who === me.id && overLimit(me) };
+  return { messages, busy: busyRow(who, busy.has(who)), steps: steps.get(who) || [], ready: chatReady(), limit: who === me.id && overLimit(me) };
 });
 /** Admins: wer mit Claude schreibt, wann zuletzt und was es diesen Monat gekostet hat. */
 on('GET', '/api/chat/people', 'admin', () => {

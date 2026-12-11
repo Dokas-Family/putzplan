@@ -15,7 +15,7 @@
   let mode = $state(kind !== 'beweis' && !noVideo && videoType() ? 'video' : 'foto'), rec = $state.raw(null), secs = $state(0), torch = $state(false), torchOk = $state(false);
   let facing = 'environment', fakeTimer;
   // svelte-ignore state_referenced_locally
-  const dev = import.meta.env.DEV, MAX = VIDEO_NOTFALL; // 10 bis 30 Sekunden, im Notfall bis 1 Minute
+  const dev = import.meta.env.DEV, MAX = VIDEO_NOTFALL; // 5 bis 30 Sekunden, im Notfall bis 1 Minute
   const two = n => String(n).padStart(2, '0');
   // svelte-ignore state_referenced_locally
   const canVideo = !!videoType() && kind !== 'beweis' && (!noVideo || !!minSek); // Nachweis für Claude und Foto-Aufgabe: nur Foto

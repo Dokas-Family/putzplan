@@ -83,7 +83,7 @@ async function upload(req, res, id, url) {
   if (step === 'after' && videoPflicht(settings(), e)) {
     const sek = await dauer(name);
     if (sek != null && sek > VIDEO_NOTFALL + 10) { delVideo(name); throw new Fail(400, `Das Video ist ${Math.round(sek)} Sekunden lang. Höchstens 1 Minute, besser 30 Sekunden.`); }
-    if (sek != null && sek < VIDEO_SEK - 2) { delVideo(name); throw new Fail(400, `Das Video ist nur ${Math.round(sek)} Sekunden lang. Es müssen mindestens ${VIDEO_SEK} Sekunden sein.`); }
+    if (sek != null && sek < VIDEO_SEK - 1) { delVideo(name); throw new Fail(400, `Das Video ist nur ${Math.round(sek)} Sekunden lang. Es müssen mindestens ${VIDEO_SEK} Sekunden sein.`); }
   }
   const old = e[`${step}_video`];
   const { changes } = collect(() => { patch('entries', e.id, { [`${step}_video`]: name }); emit('entries', row('entries', e.id)); });

@@ -19,7 +19,7 @@ let srv, code, db;
 before(async () => {
   // Der Dienstplan startet hier erst „in ferner Zukunft“, damit die Tests nicht von der Uhrzeit abhängen.
   // Der Test zum Dienstplan schaltet ihn gezielt ein.
-  srv = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, APP_URL: 'https://putzplan.test', NODE_ENV: 'test', PLAN_START: '2999-01-01', CLAUDE_FAKE: '1', CLAUDE_DELAY_MS: '600000', CLAUDE_REPLY_DELAY_MS: '50' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  srv = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, APP_URL: 'https://putzplan.test', NODE_ENV: 'test', PLAN_START: '2999-01-01', CLAUDE_FAKE: '1', CLAUDE_DELAY_MS: '600000', CLAUDE_REPLY_DELAY_MS: '50', CLAUDE_STEP_MS: '20' }, stdio: ['ignore', 'pipe', 'inherit'] });
   code = await new Promise((resolve, reject) => {
     let out = '';
     const timer = setTimeout(() => reject(new Error('Server startet nicht: ' + out)), 15000);
@@ -1082,4 +1082,17 @@ test('Claude gibt es nur mit Benachrichtigungen', async () => {
   assert.match(r.error, /Benachrichtigungen/);
   await d.post('/api/push/sub', { sub: { endpoint: 'https://127.0.0.1:9/mia-neu', keys: { p256dh: 'x', auth: 'y' } } });
   assert.ok(db.prepare('select 1 from push_subs where member_id = ?').get(MIA));
+});
+
+test('Claudes Arbeitsschritte: lesbar, ohne Notizen zu verraten', async () => {
+  const r = await mia.post('/api/chat', { text: '!schritte' });
+  assert.ok(r.id);
+  let antwort;
+  for (let i = 0; i < 100 && !antwort; i++) { await wait(100); antwort = (await mia.get('/api/chat')).messages.findLast(m => m.role === 'claude' && /^Schritte:/.test(m.text)); }
+  assert.ok(antwort, 'keine Antwort');
+  assert.match(antwort.text, /Sucht Einträge von Mia zu „Bio“/);
+  assert.match(antwort.text, /Liest die Datenbank: Punkte dieser Woche zählen/);
+  assert.match(antwort.text, /Wertet aus/);
+  assert.doesNotMatch(antwort.text, /Notiz/);
+  assert.deepEqual((await mia.get('/api/chat')).steps, []);
 });

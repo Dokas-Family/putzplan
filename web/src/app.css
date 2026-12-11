@@ -510,3 +510,12 @@ h1{font-weight:650;letter-spacing:-.02em}h2{font-weight:600}
 
 /* Video zu lang (11.12.2026) */
 .recwarn{position:absolute;top:52px;left:16px;right:16px;margin:0;background:#e53935;color:#fff;padding:8px 12px;border-radius:12px;font-weight:650;font-size:14px;text-align:center}
+
+/* Claudes Arbeitsschritte live (11.12.2026) */
+.cbub.work{padding:0;min-width:120px}
+.csteps{list-style:none;margin:0;padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)}
+.csteps li{display:flex;gap:8px;align-items:flex-start;line-height:1.35;animation:stepin .25s ease-out}
+.csteps li>:first-child{flex:none;margin-top:2px;color:var(--ok)}
+.csteps li.now{color:var(--ink);font-weight:600}
+.csteps .spin{width:12px;height:12px;border-radius:50%;border:2px solid color-mix(in srgb,var(--brand-t) 25%,transparent);border-top-color:var(--brand-t);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes stepin{from{opacity:0;transform:translateY(4px)}}

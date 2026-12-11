@@ -28,6 +28,7 @@
   const own = $derived(target === S.meId);
   const msgs = $derived(S.chat.filter(m => m.member_id === target));
   const busy = $derived(!!S.chatBusy[target]?.busy);
+  const steps = $derived(busy ? S.chatSteps[target] || [] : []);
   const SUGGEST = ['Was muss ich heute noch machen?', 'Wie viel Gold hab ich diese Woche?', 'Ich hab mehr gemacht als eingetragen', 'Wie funktioniert der Dienstplan?'];
 
   async function load(id) {
@@ -36,6 +37,7 @@
       const r = await api('GET', '/chat' + (id !== S.meId ? `?member=${encodeURIComponent(id)}` : ''));
       S.chat = [...S.chat.filter(m => m.member_id !== id), ...r.messages];
       setChatBusy(r.busy);
+      S.chatSteps = { ...S.chatSteps, [id]: r.steps || [] };
       limit = !!r.limit;
     } catch (e) { toast(e.message); }
     loaded = true;
@@ -48,7 +50,7 @@
   $effect(() => { if (mode === 'alle') untrack(() => { loadPeople(); scrollTo({ top: 0 }); }); });
   // Neue Nachricht oder Claude tippt: nach unten, solange man ohnehin unten war
   $effect(() => {
-    msgs.length; busy;
+    msgs.length; busy; steps.length;
     untrack(() => { if (own) markChatSeen(); if (innerHeight + scrollY > document.body.scrollHeight - 220) bottom(); });
   });
   async function bottom() { await tick(); scrollTo({ top: document.body.scrollHeight }); }
@@ -186,7 +188,15 @@
         </div>
       {/each}
       {#if busy}
-        <div class="cm claude"><span class="cav sys">✨</span><div class="cbub typing" aria-label="Claude schreibt"><i></i><i></i><i></i></div></div>
+        <div class="cm claude"><span class="cav sys">✨</span><div class="cbub work" aria-label="Claude arbeitet">
+            {#if steps.length}
+              <ol class="csteps">
+                {#each steps as s, i (s.at + s.text)}
+                  <li class:now={i === steps.length - 1}>{#if i === steps.length - 1}<span class="spin"></span>{:else}<Icon name="check" size={13} />{/if}<span>{s.text}</span></li>
+                {/each}
+              </ol>
+            {:else}<div class="typing"><i></i><i></i><i></i></div>{/if}
+          </div></div>
       {/if}
     </div>
 

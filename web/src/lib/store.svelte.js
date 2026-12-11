@@ -27,6 +27,7 @@ class Store {
   claudeInfos = $state(''); // was Claude über die Familie wissen soll (nur für Admins)
   chat = $state.raw([]); // Chat mit Claude: eigene Nachrichten, bei Admins auch die angesehenen der anderen
   chatBusy = $state.raw({}); // Person → Claude schreibt gerade
+  chatSteps = $state.raw({}); // Person → was Claude gerade macht (Arbeitsschritte live)
   chatReady = $state(false); // ist Claude für den Chat eingerichtet?
   chatLast = $state(''); // wann Claude mir zuletzt geschrieben hat (aus dem Zustand)
   chatSeen = $state(''); // bis wann ich den Chat gelesen habe (pro Gerät)
@@ -217,6 +218,7 @@ export function apply(c) {
   if (c.t === 'meldungen') return void (S.meldungen = c.row || []);
   if (c.t === 'durchsagen') return void (S.durchsagen = c.row || []);
   if (c.t === 'chatbusy') return void setChatBusy(c.row);
+  if (c.t === 'chatsteps') return void (S.chatSteps = { ...S.chatSteps, [c.row.member_id]: c.row.steps || [] });
   if (c.t === 'tage') { const next = { ...S.tage }; if (c.del != null) delete next[c.del]; else next[c.row.id] = c.row; return void (S.tage = next); }
   const list = S[c.t];
   if (!Array.isArray(list)) return;
