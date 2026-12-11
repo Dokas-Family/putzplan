@@ -10,7 +10,7 @@
   // svelte-ignore state_referenced_locally
   const admin = G.admin, isNew = !task;
   // svelte-ignore state_referenced_locally
-  let f = $state({ title: '', room: 'Wohnzimmer', freq: 'daily', day: 1, minutes: 5, leicht: false, per_person: false, active: true, pflicht: true, ...(task || {}), points: task ? ptsOf(task) : 3 });
+  let f = $state({ title: '', room: 'Wohnzimmer', freq: 'daily', day: 1, minutes: 5, leicht: false, kinder: false, per_person: false, active: true, pflicht: true, ...(task || {}), points: task ? ptsOf(task) : 3 });
   let newRoom = $state(false), roomName = $state(''), roomIcon = $state('house');
   const rooms = $derived(allRooms(S.tasks, S.settings));
 
@@ -87,6 +87,7 @@
   <p class="hint" style="margin-top:0">{f.pflicht ? 'Muss gemacht werden. Der Dienstplan gibt es jeden Tag reihum jemandem.' : 'Freiwilliger Kleinkram, bringt Punkte obendrauf.'}</p>
 {/if}
 <label class="chk"><input type="checkbox" bind:checked={f.leicht} />Leicht, können auch Kinder</label>
+<label class="chk"><input type="checkbox" bind:checked={f.kinder} />Nur die Kleinen (z. B. Böden)</label>
 <label class="chk"><input type="checkbox" bind:checked={f.per_person} />Jeder macht das für sich (z. B. eigenes Zimmer)</label>
 {#if admin}<label class="chk"><input type="checkbox" bind:checked={f.active} />Aktiv</label>{/if}
 

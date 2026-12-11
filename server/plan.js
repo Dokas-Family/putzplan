@@ -1,6 +1,9 @@
 // Dienstplan: verteilt jeden Morgen die Dienste (die großen Aufgaben) fair auf alle, die da sind.
 // Fair heißt: nach Pensum (Gewicht der Person), und wer etwas zuletzt oft gemacht hat, ist seltener wieder dran.
 // So landet zum Beispiel die Küche nicht immer bei derselben Person.
+// Seit 11.12.2026 (Felix): keine „Nie“-Regeln und keine Bevorzugung, gut gemischt per Zufall. Böden (Aufgaben „nur die
+// Kleinen“) bekommen nur die Kinder. Ist jemand krank, fallen seine Dienste weg, nur Hauptdienste (Küche, Bad,
+// Wohnzimmer, Esszimmer, Katzen) gehen an andere, und zwar zuerst an wen, der in letzter Zeit öfter krank war.
 import { randomUUID, createHash } from 'node:crypto';
 import { q, row, out, insert, patch, remove, getMeta, setMeta, settings, logicState } from './db.js';
 import { emit, emitDel, emitSettings, emitAll, now } from './core.js';
@@ -46,9 +49,32 @@ export function seedRegeln() {
   emitSettings(settings());
 }
 
+/** Dienste, die wegen einer Krankmeldung heute ausfallen (nicht verteilt werden). */
+const skipped = k => { const s = getMeta('plan_skip'); return new Set(s?.day === k ? s.ids : []); };
+function skip(k, taskId) { const s = skipped(k); s.add(taskId); setMeta('plan_skip', { day: k, ids: [...s] }); }
 /** Dienste, die heute dran oder liegengeblieben sind und die noch niemand hat oder erledigt hat. */
 function dueTasks(st, d, ix) {
-  return st.tasks.filter(t => t.active && t.pflicht && !t.per_person && !t.proposed_by && L.activeOn(t, d) && (L.dueOn(t, d) || L.overdueInPeriod(t, d)) && !L.entryFor(ix, t, d, null));
+  const sk = skipped(L.dKey(d));
+  return st.tasks.filter(t => t.active && t.pflicht && !t.per_person && !t.proposed_by && !sk.has(t.id) && L.activeOn(t, d) && (L.dueOn(t, d) || L.overdueInPeriod(t, d)) && !L.entryFor(ix, t, d, null));
+}
+/** Wer darf diesen Dienst bekommen? Böden („nur die Kleinen“) nur die Kinder, Kinder sonst nur Leichtes. */
+const darf = (m, t) => (t.kinder ? m.role === 'kind' : m.role !== 'kind' || t.leicht);
+/** Offene Dienst-Minuten je Person an diesem Tag. */
+function loadOf(st, k, ids) {
+  const load = Object.fromEntries(ids.map(id => [id, 0])), tasks = new Map(st.tasks.map(t => [t.id, t]));
+  for (const e of st.entries) if (e.status !== 'rejected' && L.isDuty(e) && L.isOpen(e) && L.dutyDay(e) === k && load[e.member_id] != null) load[e.member_id] += +tasks.get(e.task_id)?.minutes || 5;
+  return load;
+}
+/**
+ * Wer übernimmt einen Hauptdienst von jemandem, der krank ist? Zuerst, wer in den letzten 30 Tagen öfter krank war
+ * (zwei Vertretungen gleichen einen Krankentag aus), sonst wer heute am wenigsten hat.
+ */
+function vertretung(st, d, cands, load, w) {
+  if (!cands.length) return null;
+  const k = L.dKey(d), von = L.dKey(L.noon(d, 30)), seit = L.noon(d, 30).toISOString();
+  const schuld = m => st.entries.filter(e => e.member_id === m.id && e.task_id === 'frei' && e.note === 'krank' && e.status === 'done' && e.period >= von && e.period < k).length
+    - 0.5 * st.entries.filter(e => e.member_id === m.id && e.fuer && e.created_by === 'plan' && e.created_at >= seit && e.status !== 'rejected').length;
+  return cands.map(m => ({ m, s: schuld(m), l: (load[m.id] || 0) / (w[m.id] || 1) + tie(k + m.id) })).sort((a, b) => (b.s > 0 || a.s > 0 ? b.s - a.s : 0) || a.l - b.l)[0].m;
 }
 
 /**
@@ -58,14 +84,14 @@ function dueTasks(st, d, ix) {
 export function makePlan(d = new Date(), st = logicState()) {
   const k = L.dKey(d), ix = L.buildIndex(st);
   const ppl = people(st, d), tasks = dueTasks(st, d, ix).sort((a, b) => b.minutes - a.minutes || a.id.localeCompare(b.id));
+  // Wer heute krank ist, zählt beim Verteilen mit: Was auf ihn fiele, fällt aus, Hauptdienste übernimmt jemand anderes
+  const krank = st.members.filter(m => m.active && L.weight(m, d) > 0 && L.krankAm(st, m.id, k)), ghost = new Set(krank.map(m => m.id));
+  const alle = [...ppl, ...krank.filter(m => !ppl.includes(m))];
   if (!ppl.length || !tasks.length) return [];
-  const rg = Object.fromEntries(ppl.map(m => [m.id, L.dienstRegel(st.settings, m.id)]));
-  const w = Object.fromEntries(ppl.map(m => [m.id, L.weight(m, d) * rg[m.id].mehr])); // „mehr“: diese Person darf mehr Dienste bekommen
-  // Wer nach Anzahl verteilt wird, dem zählt jeder Dienst gleich viel: die durchschnittliche Dauer aller Dienste.
-  const avg = st.tasks.filter(t => t.active && t.pflicht && !t.per_person).reduce((a, t, i, all) => a + (+t.minutes || 5) / all.length, 0) || 10;
-  const cost = (id, t) => (rg[id]?.anzahl ? avg : +t?.minutes || 5);
-  const load = Object.fromEntries(ppl.map(m => [m.id, 0])); // Minuten (bzw. Anzahl mal Durchschnitt), die jemand heute schon hat
-  const hist = Object.fromEntries(ppl.map(m => [m.id, { min: 0, task: {}, room: {} }])); // die letzten 7 Tage
+  const w = Object.fromEntries(alle.map(m => [m.id, L.weight(m, d)])); // nur das Pensum, keine Sonderregeln
+  const cost = (id, t) => +t?.minutes || 5;
+  const load = Object.fromEntries(alle.map(m => [m.id, 0])); // Minuten, die jemand heute schon hat
+  const hist = Object.fromEntries(alle.map(m => [m.id, { min: 0, task: {}, room: {} }])); // die letzten 7 Tage
   const tasksById = new Map(st.tasks.map(t => [t.id, t])), since = L.dKey(L.noon(d, 7));
   for (const e of st.entries) {
     if (e.status === 'rejected' || L.ADMIN_KINDS.has(e.task_id)) continue;
@@ -84,26 +110,33 @@ export function makePlan(d = new Date(), st = logicState()) {
       if (t?.room) h.room[t.room] = (h.room[t.room] || 0) + 1;
     }
   }
-  const made = [], todayTask = Object.fromEntries(ppl.map(m => [m.id, {}]));
+  const made = [], todayTask = Object.fromEntries(alle.map(m => [m.id, {}]));
   for (const t of tasks) {
-    const cands = ppl.filter(m => (m.role !== 'kind' || t.leicht) && !rg[m.id].ohne.includes(t.room));
-    if (!cands.length) continue; // bleibt offen, jeder darf
+    const cands = alle.filter(m => darf(m, t));
+    if (!cands.some(m => !ghost.has(m.id))) continue; // heute niemand da, der darf: bleibt offen
     const tk = L.taskKey(t.title);
     let best = null, bestScore = Infinity;
     for (const m of cands) {
       const h = hist[m.id];
       const score = (load[m.id] + cost(m.id, t)) / w[m.id] // heute nach Pensum gleich verteilt
         + (0.3 * h.min) / 7 / w[m.id] // wer zuletzt viel gemacht hat, bekommt etwas weniger
-        + 5 * Math.min(3, h.task[tk] || 0) // dieselbe Aufgabe wandert weiter …
+        + 3 * Math.min(3, h.task[tk] || 0) // dieselbe Aufgabe wandert weiter …
         + 25 * (todayTask[m.id][tk] || 0) // … und dreimal Spülmaschine am selben Tag geht nicht an eine Person
-        + (h.room[t.room] || 0) // derselbe Bereich ein bisschen auch
-        + tie(k + t.id + m.id); // Gleichstand: jeden Tag anders
+        + 8 * tie(k + t.id + m.id + Date.now()); // gut gemischt: Zufall, niemand wird bevorzugt
       if (score < bestScore) { bestScore = score; best = m; }
     }
     todayTask[best.id][tk] = (todayTask[best.id][tk] || 0) + 1;
-    const e = { id: randomUUID(), task_id: t.id, title: t.title, member_id: best.id, period: L.periodOf(t, d), slot: '', status: 'todo', points: 0, created_at: d.toISOString(), created_by: 'plan', helpers: [] };
-    try { insert('entries', e); } catch (err) { if (/UNIQUE/i.test(err.message)) continue; throw err; }
     load[best.id] += cost(best.id, t);
+    let wer = best, fuer = null;
+    if (ghost.has(best.id)) { // fiele auf jemanden, der krank ist
+      if (!L.istHaupt(t)) { skip(k, t.id); continue; } // fällt heute aus
+      wer = vertretung(st, d, cands.filter(m => !ghost.has(m.id)), load, w);
+      if (!wer) continue;
+      fuer = best.id;
+      load[wer.id] += cost(wer.id, t);
+    }
+    const e = { id: randomUUID(), task_id: t.id, title: t.title, member_id: wer.id, period: L.periodOf(t, d), slot: '', status: 'todo', points: 0, created_at: d.toISOString(), created_by: 'plan', helpers: [], fuer };
+    try { insert('entries', e); } catch (err) { if (/UNIQUE/i.test(err.message)) continue; throw err; }
     st.entries.push(out('entries', row('entries', e.id)));
     made.push(row('entries', e.id));
   }
@@ -172,10 +205,29 @@ export function fixDays(d = new Date()) {
     }
   }
 }
-/** Jemand hat heute doch frei (oder ist weg): seine Dienste gehen an die anderen. */
+/**
+ * Jemand hat heute doch frei (oder ist weg): seine Dienste gehen an die anderen. Ist die Person krank, gehen nur die
+ * Hauptdienste an andere (zuerst an wen, der öfter krank war), alles andere fällt heute aus.
+ */
 export function freeUp(memberId, d = new Date()) {
   if (!L.planOn(settings(), d)) return;
-  if (!takeBack(d, memberId).length) return;
-  const made = makePlan(d);
-  tell(made, `Neuer Dienst, ${row('members', memberId)?.name || 'jemand'} hat frei`);
+  const gone = takeBack(d, memberId), name = row('members', memberId)?.name || 'jemand';
+  if (!gone.length) return;
+  const st = logicState(), k = L.dKey(d);
+  if (!L.krankAm(st, memberId, k)) return tell(makePlan(d, st), `Neuer Dienst, ${name} hat frei`);
+  const tasks = new Map(st.tasks.map(t => [t.id, t])), ppl = people(st, d), made = [];
+  const load = loadOf(st, k, ppl.map(m => m.id)), w = Object.fromEntries(ppl.map(m => [m.id, L.weight(m, d)]));
+  for (const r of gone) {
+    const t = tasks.get(r.task_id);
+    if (!t || !L.istHaupt(t)) { if (t) skip(k, t.id); continue; }
+    const wer = vertretung(st, d, ppl.filter(m => darf(m, t)), load, w);
+    if (!wer) continue;
+    const e = { id: randomUUID(), task_id: t.id, title: r.title, member_id: wer.id, period: r.period, slot: r.slot || '', status: 'todo', points: 0, created_at: now(), created_by: 'plan', helpers: [], fuer: memberId };
+    try { insert('entries', e); } catch (err) { if (/UNIQUE/i.test(err.message)) continue; throw err; }
+    load[wer.id] += +t.minutes || 5;
+    st.entries.push(out('entries', row('entries', e.id)));
+    made.push(row('entries', e.id));
+    emit('entries', row('entries', e.id));
+  }
+  tell(made, `Vertretung, ${name} ist krank`);
 }

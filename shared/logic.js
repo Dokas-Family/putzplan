@@ -36,12 +36,15 @@ export const dienstRegel = (settings, id) => {
   const r = settings?.dienst_regeln?.[id] || {};
   return { ohne: Array.isArray(r.ohne) ? r.ohne : [], anzahl: !!r.anzahl, mehr: +r.mehr > 0 ? +r.mehr : 1 };
 };
+/** Hauptbereiche (Felix, 11.12.2026): müssen jeden Tag gemacht werden. Ist jemand krank, gehen nur diese Dienste an andere. */
+export const HAUPT = ['Küche', 'Gästebad', 'Bad', 'Wohnzimmer', 'Esszimmer', 'Katzen'];
+export const istHaupt = t => !!t && HAUPT.some(h => String(t.room || '').startsWith(h));
+export const krankAm = (st, id, k) => st.entries.some(e => e.task_id === 'frei' && e.note === 'krank' && e.status === 'done' && e.member_id === id && e.period === k);
+/** „Ohne“ blendet seit 11.12.2026 nur noch Extras „für jeden“ aus (z. B. Katze filmen). Dienste kennen keine „Nie“-Regel mehr. */
 export const darfBereich = (settings, id, room) => !room || !dienstRegel(settings, id).ohne.includes(room);
 export function dienstRegelText(settings, id) {
   const r = dienstRegel(settings, id), bits = [];
-  if (r.ohne.length) bits.push(`nie ${r.ohne.join(', ')}`);
-  if (r.anzahl) bits.push('nach Anzahl statt Minuten');
-  if (r.mehr !== 1) bits.push(`Pensum mal ${String(r.mehr).replace('.', ',')}`);
+  if (r.ohne.length) bits.push(`ohne die Extras ${r.ohne.join(', ')}`);
   return bits.join(', ');
 }
 export const DEFAULT_RAIN = '🎉✨⭐🧽💪🌈';

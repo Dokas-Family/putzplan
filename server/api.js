@@ -467,15 +467,15 @@ on('POST', '/api/me', 'member', ({ body, me }) => {
 
 // ---------- Vorschläge und Aufgaben-Verwaltung ----------
 /** Was sich an einer Aufgabe geändert hat, lesbar fürs Protokoll. */
-const TASK_TEXT = { title: 'Name', room: 'Bereich', freq: 'Häufigkeit', day: 'Tag', minutes: 'Minuten', points: 'Punkte', leicht: 'auch für Kinder', per_person: 'für jeden', active: 'an', pflicht: 'Dienst' };
-const tWert = (k, v) => (k === 'freq' ? L.FREQ[v] || v : ['leicht', 'per_person', 'active', 'pflicht'].includes(k) ? (v ? 'ja' : 'nein') : v ?? '-');
+const TASK_TEXT = { title: 'Name', room: 'Bereich', freq: 'Häufigkeit', day: 'Tag', minutes: 'Minuten', points: 'Punkte', leicht: 'auch für Kinder', kinder: 'nur die Kleinen', per_person: 'für jeden', active: 'an', pflicht: 'Dienst' };
+const tWert = (k, v) => (k === 'freq' ? L.FREQ[v] || v : ['leicht', 'kinder', 'per_person', 'active', 'pflicht'].includes(k) ? (v ? 'ja' : 'nein') : v ?? '-');
 function taskDiff(old, f) {
   return Object.keys(TASK_TEXT).filter(k => norm(old[k]) !== norm(f[k])).map(k => `${TASK_TEXT[k]} ${tWert(k, old[k])} → ${tWert(k, f[k])}`).join(', ');
 }
 const taskFields = (b, old) => {
   const f = {
     title: str(b.title, 120), room: str(b.room, 40) || 'Extra', freq: L.FREQ[b.freq] ? b.freq : 'daily', day: b.freq === 'tage' ? int(b.day, 1, 127, 9) : int(b.day, 0, 28, 0),
-    minutes: int(b.minutes, 1, 240, 5), points: int(b.points, 1, 30, 1), leicht: !!b.leicht, per_person: !!b.per_person, active: b.active !== false,
+    minutes: int(b.minutes, 1, 240, 5), points: int(b.points, 1, 30, 1), leicht: !!b.leicht || !!b.kinder, kinder: !!b.kinder, per_person: !!b.per_person, active: b.active !== false,
   };
   // Dienst oder Extra: wie angegeben, sonst wie bisher, bei Neuem nach Punkten
   f.pflicht = !f.per_person && (b.pflicht != null ? !!b.pflicht : old ? !!old.pflicht : f.points >= PFLICHT_AB);
@@ -610,7 +610,7 @@ wennAngenommen('krank', ({ member_id, tage }, wer) => {
   if (!made.length) return;
   const span = spanText(made);
   addLog(wer, `${wer.id === m.id ? 'hat sich' : `hat ${m.name}`} krank gemeldet: ${span} (alle Admins dafür)`, undo);
-  notify(m.id, 'Gute Besserung 🤒', `Krankmeldung gilt: ${span}. Deine Dienste machen die anderen.`);
+  notify(m.id, 'Gute Besserung 🤒', `Krankmeldung gilt: ${span}. Küche, Bad, Wohnzimmer und Katzen übernehmen die anderen, der Rest fällt aus.`);
   if (made.some(d => L.dKey(d) === L.dKey(today))) freeUp(m.id); // heute krank: die Dienste gehen an die anderen
 });
 on('POST', '/api/gesund', 'member', ({ body, me }) => {
@@ -762,15 +762,14 @@ function cleanRegeln(v, old) {
   for (const [id, r] of Object.entries(v)) {
     if (!ids.has(id) || !r || typeof r !== 'object') continue;
     const ohne = [...new Set((Array.isArray(r.ohne) ? r.ohne : []).map(x => str(x, 40)).filter(Boolean))].slice(0, 30);
-    const mehr = Math.round(Math.min(3, Math.max(0.3, +r.mehr || 1)) * 10) / 10;
-    if (ohne.length || r.anzahl || mehr !== 1) res[id] = { ohne, anzahl: !!r.anzahl, mehr };
+    if (ohne.length) res[id] = { ohne }; // seit 11.12.2026 nur noch Extras ausblenden, keine Sonderregeln für Dienste
   }
   return res;
 }
-/** Bereich gesperrt? (z. B. Iris und Küche) */
+/** Extras „für jeden“ ausgeblendet? Dienste kennen seit 11.12.2026 keine „Nie“-Regel mehr (Felix). */
 function checkBereich(m, taskId) {
   const t = taskId && row('tasks', taskId);
-  if (t && !L.darfBereich(settings(), m.id, t.room)) throw new Fail(400, `${m.name} bekommt keine Dienste im Bereich ${t.room} (Regel unter Verwaltung → Regeln)`);
+  if (t?.per_person && !L.darfBereich(settings(), m.id, t.room)) throw new Fail(400, `${m.name} bekommt keine Dienste im Bereich ${t.room} (Regel unter Verwaltung → Regeln)`);
 }
 /** Die Regeln (alles unter Verwaltung › Regeln außer den Raum-Symbolen) ändern sich nur per Abstimmung aller Admins. */
 const REGEL_TEXT = { tagesziel: 'Tagesziel', ziel_gross: 'Mindestziel Erwachsene', ziel_klein: 'Mindestziel Kinder', min_minutes: 'Mindestzeit zwischen den Fotos', koch_regel: '„Wer kocht, räumt auf“', review_first: 'Punkte erst nach dem Prüfen', erinnerung: 'Erinnerungen', dienste: 'Dienstplan', extras_sperre: 'Extras erst nach den Diensten', claude_aktiv: 'Claude', claude_prueft: 'Claude prüft Fotos' };

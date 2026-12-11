@@ -385,23 +385,46 @@ test('Dienstplan: verteilt fair, Kinder nur Leichtes, Extras erst nach den Diens
   assert.ok(duties().length >= before - 1, 'die Dienste sind nicht verschwunden, nur umverteilt');
 });
 
-test('Dienstplan-Regeln je Person: Bereiche ausschließen, nach Anzahl, mehr Dienste', async () => {
+test('Dienstplan ohne Sonderregeln: gemischt, Böden nur für die Kleinen, krank: nur Hauptdienste gehen weiter', async () => {
   let st = await admin.get('/api/state');
   const r = await admin.put('/api/settings', { ...st.settings, dienst_regeln: { [ADMIN]: { ohne: ['Küche', 'Küche'], anzahl: true, mehr: 9 }, gibtsnicht: { anzahl: true }, [LILY]: { ohne: [], anzahl: false, mehr: 1 } } });
   assert.equal(r.status, 200);
   st = await admin.get('/api/state');
-  assert.deepEqual(st.settings.dienst_regeln, { [ADMIN]: { ohne: ['Küche'], anzahl: true, mehr: 3 } }); // aufgeräumt
+  assert.deepEqual(st.settings.dienst_regeln, { [ADMIN]: { ohne: ['Küche'] } }); // nur noch Extras ausblenden
+  // Keine „Nie“-Regel für Dienste: Küche geht trotzdem an den Admin
+  const kueche = st.tasks.find(t => t.room === 'Küche' && t.active && t.pflicht && !t.per_person);
+  const zu = await admin.post(`/api/tasks/${kueche.id}/assign`, { member_id: ADMIN });
+  assert.ok(!/Bereich/.test(zu.error || ''), 'keine Sperre für Dienste');
+  await admin.put('/api/settings', { ...st.settings, dienst_regeln: {} });
+  // Böden: nur die Kleinen
+  await admin.put('/api/tasks/test-kueche', { title: 'Testküche wischen', room: 'Küche', freq: 'daily', minutes: 3, points: 3, pflicht: true, leicht: true });
+  await admin.put('/api/tasks/test-boden', { title: 'Testboden saugen', room: 'Eingang', freq: 'daily', minutes: 5, points: 3, pflicht: true, kinder: true });
   await admin.post('/api/plan/redo');
   st = await admin.get('/api/state');
+  const tb = st.tasks.find(t => t.id === 'test-boden');
+  assert.ok(tb.kinder && tb.leicht, 'nur die Kleinen, damit auch leicht');
+  const boden = st.entries.find(e => e.task_id === 'test-boden' && e.status === 'todo');
+  assert.equal(boden?.member_id, LILY, 'der Boden geht an das Kind');
+  // Krank: Hauptdienst (Küche) geht mit Vermerk an jemand anderen, der Rest (Eingang) fällt heute aus
   const tasks = new Map(st.tasks.map(t => [t.id, t]));
-  const mine = st.entries.filter(e => e.created_by === 'plan' && e.status === 'todo' && e.member_id === ADMIN);
-  assert.ok(mine.length > 0, 'Admin hat noch Dienste');
-  assert.ok(mine.every(e => tasks.get(e.task_id)?.room !== 'Küche'), 'keine Küche für Admin');
-  const kueche = st.tasks.find(t => t.room === 'Küche' && t.active && !t.per_person);
-  const res = await admin.post(`/api/tasks/${kueche.id}/assign`, { member_id: ADMIN });
-  assert.equal(res.status, 400);
-  assert.match(res.error, /Küche/);
-  await admin.put('/api/settings', { ...st.settings, dienst_regeln: {} });
+  const todo = () => st.entries.filter(e => e.created_by === 'plan' && e.status === 'todo');
+  const haupt = todo().find(e => e.task_id === 'test-kueche');
+  assert.ok(L.istHaupt(tasks.get('test-kueche')));
+  assert.ok(haupt, 'es gibt einen Hauptdienst');
+  if (haupt.member_id !== LILY) await admin.post(`/api/entries/${haupt.id}/reassign`, { member_id: LILY });
+  const k = await lily.post('/api/krank', { days: 1 });
+  assert.equal((await admin.post(`/api/antraege/${k.abstimmung.id}/decide`, { accept: true })).antrag.status, 'angenommen');
+  st = await admin.get('/api/state');
+  assert.ok(!todo().some(e => e.member_id === LILY), 'Lily hat heute nichts mehr');
+  const weiter = todo().find(e => e.task_id === haupt.task_id);
+  assert.ok(weiter && weiter.member_id !== LILY && weiter.fuer === LILY, 'Hauptdienst übernimmt jemand für Lily');
+  assert.ok(!todo().some(e => e.task_id === 'test-boden'), 'Boden im Eingang fällt aus (kein Hauptbereich, und sonst kein Kind da)');
+  await admin.post('/api/plan/redo');
+  st = await admin.get('/api/state');
+  assert.ok(!todo().some(e => e.task_id === 'test-boden'), 'auch nach dem Neu-Verteilen nicht');
+  // aufräumen für die folgenden Tests
+  db.prepare("update entries set status = 'rejected' where task_id = 'frei' and member_id = ?").run(LILY);
+  db.prepare("update tasks set active = 0 where id in ('test-boden', 'test-kueche')").run();
 });
 
 test('Video zum Foto: nur Beteiligte, nur echte Videos, abspielbar in Stücken', async () => {

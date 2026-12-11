@@ -700,7 +700,7 @@ async function runToolNow(me, name, a, turn) {
       const days = r.days.map(k => dayLabel(L.fromKey(k)));
       if (r.angenommen) {
         turn.actions.push({ icon: 'thermometer', text: `${m.id === me.id ? 'Krank gemeldet' : `${m.name} krank gemeldet`}: ${days.join(', ')}` });
-        return `Erledigt: ${m.name} ist krank gemeldet (${days.join(', ')}). Die Dienste gehen an die anderen, die Serie bleibt.`;
+        return `Erledigt: ${m.name} ist krank gemeldet (${days.join(', ')}). Hauptdienste (Küche, Bad, Wohn- und Esszimmer, Katzen) übernehmen die anderen, zuerst wer öfter krank war; alles andere fällt aus. Die Serie bleibt.`;
       }
       turn.actions.push({ icon: 'thermometer', text: `Abstimmung: ${m.name} krank (${days.join(', ')})` });
       return `Krankmeldung beantragt (${days.join(', ')}). Sie gilt noch NICHT: ${antwortText(r)} Bis dahin bleiben die Dienste bei ${m.name}. Sag das der Person ehrlich.`;
