@@ -11,7 +11,7 @@
 <div class="help">
   {#if plan}
     <div class="hrow"><span class="tile c-brand"><Icon name="calendar-check" /></span><p><b>Dienste</b>Jeden Morgen verteilt der Putzplan die großen Aufgaben fair auf alle, die da sind. Jeder ist mal dran, auch mit Küche, Bad und Müll. Wer zuletzt viel gemacht hat, bekommt etwas weniger. Deine stehen unter „Heute“ ganz oben.</p></div>
-    <div class="hrow"><span class="tile c-ok"><Icon name="flame" /></span><p><b>Dein Ring</b>Der weiße Ring zeigt, wie viel Prozent deiner Dienste erledigt sind. Ist er voll, ist dein Tag geschafft und deine Serie wächst. Tage ohne Dienste brechen die Serie nicht.</p></div>
+    <div class="hrow"><span class="tile c-ok"><Icon name="flame" /></span><p><b>Dein Ring</b>Der Ring zeigt, wie viel Prozent deiner Dienste erledigt sind. Grün ab 90 %, gelb ab 70 %, orange ab 50 %, darunter rot. Ist er voll, ist dein Tag geschafft und deine Serie wächst. Tage ohne Dienste brechen die Serie nicht.</p></div>
     {#if S.settings.extras_sperre}
       <div class="hrow"><span class="tile c-warn"><Icon name="lock" /></span><p><b>Erst Dienste, dann Extras</b>Kleinkram wie Decken richten oder Schuhe hinstellen ist Extra. Das bringt Gold, geht aber erst, wenn deine Dienste erledigt sind.</p></div>
     {:else}
@@ -21,7 +21,7 @@
     <div class="hrow"><span class="tile c-brand"><Icon name="target" /></span><p><b>Tagesziel</b>Jeden Tag gibt es ein Ziel. Such dir Aufgaben aus, bis dein Ring voll ist.</p></div>
   {/if}
   <div class="hrow"><span class="tile c-info"><Icon name="camera" /></span><p><b>Vorher, putzen, Nachher</b>Start macht das Vorher-Foto, Fertig das Nachher.{#if S.settings.video_pflicht} Das Nachher ist ein Video von mindestens 30 Sekunden: Zeig das Ergebnis genau, Türen und Deckel auf. Ohne Video zählt es nur halb.{:else} Statt Foto geht auch ein kurzes Video.{/if} Mit „Mithelfen“ teilt ihr euch das Gold.</p></div>
-  <div class="hrow"><span class="tile c-gold"><Icon name="sparkles" /></span><p><b>Goldring</b>Ist dein weißer Ring voll, holst du dir mit Extras Gold. Der Goldring zeigt deinen Anteil an allem, was die Familie zusätzlich gemacht hat: Hast nur du Extras gemacht, ist er ganz voll. Belohnungen geben Gold, Verpasstes, nur teilweise Gemachtes und Abmahnungen kosten Gold.</p></div>
+  <div class="hrow"><span class="tile c-gold"><Icon name="sparkles" /></span><p><b>Goldring</b>Ist dein Ring voll, holst du dir mit Extras Gold. Der Goldring zeigt deinen Anteil an allem, was die Familie zusätzlich gemacht hat: Hast nur du Extras gemacht, ist er ganz voll. Belohnungen geben Gold, Verpasstes, nur teilweise Gemachtes und Abmahnungen kosten Gold.</p></div>
   <div class="hrow"><span class="tile c-ok"><Icon name="ticket" /></span><p><b>Joker</b>Schaffst du eine ganze Woche alle Dienste, bekommst du einen Joker (höchstens 2). Damit gibst du einen Dienst ab, ohne dass er zählt.</p></div>
   <div class="hrow"><span class="tile c-warn"><Icon name="crown" /></span><p><b>Majestät</b>Wer in der Woche das meiste Gold holt und dabei mindestens 90 % der eigenen Dienste schafft, regiert die nächste Woche und darf sich einen freien Tag aussuchen.</p></div>
   <div class="hrow"><span class="tile c-bad"><Icon name="heart" /></span><p><b>Fotos</b>Doppelt auf ein Foto tippen gibt ein Herz. Eine Reaktion gedrückt halten zeigt, wer sie gegeben hat. Eigene Einträge lassen sich als Bild teilen.</p></div>

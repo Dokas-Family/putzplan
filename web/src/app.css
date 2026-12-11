@@ -478,3 +478,17 @@ h1{font-weight:650;letter-spacing:-.02em}h2{font-weight:600}
 .hw .f{margin-top:10px}
 .pick.col{flex-direction:column;align-items:stretch}.pick.col button{text-align:left}
 .filebtn{cursor:pointer}
+.r-w.gruen{stroke:var(--ok)}.r-w.gelb{stroke:#e9c217}.r-w.orange{stroke:#f07c1e}.r-w.rot{stroke:var(--bad)}
+/* Fotos: Offen / Archiv, Tage, Kalender (11.12.2026) */
+.ftabs{display:flex;margin:0 0 10px}.ftabs button{flex:1;display:flex;gap:6px;align-items:center;justify-content:center}.ftabs em{font-style:normal;opacity:.6;font-weight:600}
+.days{display:flex;gap:6px;overflow-x:auto;padding:8px 6px 10px 2px;margin:0 -2px;scrollbar-width:none}
+.days::-webkit-scrollbar{display:none}
+.dd{flex:none;position:relative;width:48px;padding:6px 0 5px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:flex;flex-direction:column;align-items:center;gap:1px;color:var(--ink)}
+.dd small{font-size:10.5px;color:var(--muted);font-weight:600}.dd b{font-size:16px;font-weight:650}
+.dd i{position:absolute;top:-5px;right:-4px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--brand);color:#fff;font:600 10.5px/17px system-ui;font-style:normal}
+.dd.leer{opacity:.45}.dd.on{background:var(--ink);border-color:var(--ink);opacity:1}.dd.on small,.dd.on b{color:var(--card)}
+.dd.cal{width:64px;cursor:pointer;justify-content:center}.dd.cal input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.alist .row{width:100%;text-align:left}
+.alist .th{width:44px;height:44px;border-radius:10px;object-fit:cover;flex:none;background:var(--soft)}
+.aopen{padding:4px 12px 12px;border-bottom:1px solid var(--line)}
+.r-wbg.rot{stroke:color-mix(in srgb,var(--bad) 20%,var(--soft))}.r-wbg.orange{stroke:color-mix(in srgb,#f07c1e 16%,var(--soft))}
