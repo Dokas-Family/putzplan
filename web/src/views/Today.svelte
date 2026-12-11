@@ -12,6 +12,7 @@
   import Help from '../sheets/Help.svelte';
   import Krank from '../sheets/Krank.svelte';
   import Woche from '../sheets/Woche.svelte';
+  import Melden from '../sheets/Melden.svelte';
 
   let room = $state('alle');
   const c = $derived(G.calc), me = $derived(G.me), d = $derived(c.d), plan = $derived(c.plan);
@@ -102,6 +103,7 @@
   {#if !plan && my.bank > 0 && left > 0 && !my.frei}
     <button class="note c-brand" onclick={() => confirm('Vom Konto einlösen? Dann ist dein Ring heute voll.') && redeem()}><Icon name="piggy-bank" size={17} /><span class="grow">Vom Konto einlösen, Ring füllen</span><Icon name="chevron-right" size={16} /></button>
   {/if}
+  {#each G.strafenAktiv.filter(x => x.member_id === S.meId) as x (x.id)}<div class="note c-bad"><Icon name="shield-alert" size={17} /><span class="grow">Strafe bis {new Date(x.strafe_bis + 'T12:00').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'numeric' })}: {x.strafe}</span></div>{/each}
   {#if washTomorrow && !washToday}<div class="note c-info"><Icon name="shirt" size={17} /><span>Morgen ist dein Waschtag</span></div>{/if}
   {#if royals.length}
     <div class="note c-warn">

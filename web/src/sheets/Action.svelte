@@ -1,7 +1,7 @@
 <script>
   // Ein Dialog für die schnellen Admin-Aktionen: belohnen, abmahnen, frei geben, zuweisen, Durchsage.
   import Head from '../parts/Head.svelte';
-  import { G, post, mName } from '../lib/store.svelte.js';
+  import { S, G, post, mName } from '../lib/store.svelte.js';
   import { toast, rain, tryDo, voteMsg } from '../lib/ui.svelte.js';
   let { kind, member = null, task = null, close } = $props();
   // svelte-ignore state_referenced_locally
@@ -20,21 +20,24 @@
     if (!text.trim() && kind !== 'frei' && !task) return toast(kind === 'assign' ? 'Was ist zu tun?' : kind === 'durchsage' ? 'Die Nachricht ist leer' : 'Bitte einen Grund angeben');
     let res;
     const ok = await tryDo(async () => {
-      if (kind === 'durchsage') return post('/announce', { text });
+      if (kind === 'durchsage') { res = await post('/announce', { text }); if (res.durchsagen) S.durchsagen = res.durchsagen; return; }
       if (kind === 'assign') return task ? post(`/tasks/${task.id}/assign`, { member_id: who }) : post('/entries/adhoc', { kind: 'assign', member_id: who, title: text, points: pts });
       res = await post('/entries/reward', { kind, member_id: who, points: pts, reason: text, when });
     });
     if (!ok) return;
     if (res?.abstimmung && !res.angenommen) { toast(voteMsg(res), 5000); return close(true); }
     if (kind === 'bonus') rain('⭐🌟🏆💖');
-    toast({ bonus: `${mName(who)} bekommt Gold`, warn: `Abmahnung an ${mName(who)}, kostet Gold`, frei: `${mName(who)} hat ${['heute', 'morgen', 'übermorgen'][when]} frei`, assign: `${mName(who)} hat es jetzt auf der Liste`, durchsage: 'Durchsage ist raus' }[kind]);
+    toast({ bonus: `${mName(who)} bekommt Gold`, warn: `Abmahnung an ${mName(who)}, kostet Gold`, frei: `${mName(who)} hat ${['heute', 'morgen', 'übermorgen'][when]} frei`, assign: `${mName(who)} hat es jetzt auf der Liste`, durchsage: `Durchsage ist raus: ${res?.an} Personen sehen sie beim nächsten Öffnen als Fenster, ${res?.push} davon bekommen auch eine Benachrichtigung.` }[kind], kind === 'durchsage' ? 7000 : undefined);
     close(true);
   }
 </script>
 
 <Head title={K.title} {close} />
 {#if K.all}
-  <p class="sub">Geht als Benachrichtigung an alle Handys und erscheint sofort in offenen Apps.</p>
+  <p class="sub">Geht als Benachrichtigung an alle Handys und liegt in der App als Fenster, bis jede Person „Gelesen“ getippt hat.</p>
+  {#if S.durchsagen.length}
+    <div class="vi"><b>Zuletzt</b><ul>{#each S.durchsagen.slice(0, 4) as d (d.id)}{@const offen = G.active.filter(m => m.id !== d.from_id && !d.gelesen?.[m.id])}<li>„{d.text.slice(0, 60)}“ · {offen.length ? `noch nicht gelesen: ${offen.map(m => m.name).join(', ')}` : 'alle haben gelesen'}</li>{/each}</ul></div>
+  {/if}
 {:else}
   <p class="f">Für wen?</p>
   <div class="pick">{#each G.active as m (m.id)}<button class:on={who === m.id} onclick={() => (who = m.id)}>{m.emoji} {m.name}</button>{/each}</div>

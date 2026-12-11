@@ -31,6 +31,9 @@ class Store {
   chatLast = $state(''); // wann Claude mir zuletzt geschrieben hat (aus dem Zustand)
   chatSeen = $state(''); // bis wann ich den Chat gelesen habe (pro Gerät)
   antraege = $state.raw([]); // Anträge an die Admins (Admins: alle offenen, sonst die eigenen)
+  meldungen = $state.raw([]); // Mogeln melden: Admins sehen alles außer wer gemeldet hat, die Person nur ihre Strafen
+  durchsagen = $state.raw([]); // Durchsagen der letzten zwei Wochen mit „gelesen von“
+  push = $state.raw({}); // wer Benachrichtigungen hat (nur für Admins)
   sperren = $state.raw({}); // wer gerade rot ist (Quote unter 60 %): Person → { seit, pct }
   preselect = null; // Person, mit der das Gerät in der alten App angemeldet war
 }
@@ -104,6 +107,25 @@ export const G = {
     return S.antraege.filter(a => a.status === 'offen' && a.kind === 'abstimmung' && !(a.stimmen && typeof a.stimmen === 'object' && S.meId in a.stimmen)
       && (a.vorschlag?.freigabe ? ![a.by, a.member_id].includes(S.meId) : true) && admins.includes(S.meId)).sort((x, y) => x.created_at.localeCompare(y.created_at));
   },
+  /**
+   * Alles, was über der App liegt, bis man es bestätigt hat (Felix, 11.12.2026), in dieser Reihenfolge:
+   * Durchsagen, eigene Strafe aus einer Meldung, neue Meldungen (Admins entscheiden), Entscheidungen anderer Admins (OK), Abstimmungen.
+   */
+  get hinweise() {
+    if (!me) return [];
+    const mine = me.created_at || '';
+    const list = [
+      ...S.durchsagen.filter(x => x.from_id !== S.meId && !x.gelesen?.[S.meId] && x.at >= mine).reverse().map(x => ({ k: 'durchsage', id: 'd' + x.id, x })),
+      ...S.meldungen.filter(x => x.member_id === S.meId && x.status === 'bestaetigt' && !x.gesehen?.[S.meId]).map(x => ({ k: 'strafe', id: 's' + x.id, x })),
+    ];
+    if (me.role === 'admin') {
+      list.push(...S.meldungen.filter(x => x.status === 'offen' && x.darf).reverse().map(x => ({ k: 'meldung', id: 'm' + x.id, x })));
+      list.push(...S.meldungen.filter(x => x.status !== 'offen' && x.decided_by && x.decided_by !== S.meId && x.member_id !== S.meId && !x.gesehen?.[S.meId]).map(x => ({ k: 'ok', id: 'o' + x.id, x })));
+    }
+    return [...list, ...this.pflicht.map(a => ({ k: 'vote', id: 'v' + a.id, x: a }))];
+  },
+  /** Strafen aus Meldungen, die gerade laufen (für die Person selbst und die Admins). */
+  get strafenAktiv() { const t = L.dKey(new Date()); return S.meldungen.filter(x => x.status === 'bestaetigt' && x.strafe && x.strafe_bis >= t); },
   /** Offen und wartet auf mich (bei Abstimmungen: ich habe noch nicht abgestimmt). */
   get todoAntraege() { return S.antraege.filter(a => a.status === 'offen' && !(a.kind === 'abstimmung' && ((a.stimmen && typeof a.stimmen === 'object' && S.meId in a.stimmen) || (a.vorschlag?.freigabe && [a.by, a.member_id].includes(S.meId))))); },
   /** Hat Claude mir geschrieben, seit ich zuletzt im Chat war? */
@@ -191,6 +213,8 @@ export function apply(c) {
   if (c.t === 'sperren') return void (S.sperren = c.row || {});
   if (c.t === 'settings') return void (S.settings = { ...L.DEFAULT_SETTINGS, ...c.row });
   if (c.t === 'say') return void (S.say = { ...c.row, at: Date.now() });
+  if (c.t === 'meldungen') return void (S.meldungen = c.row || []);
+  if (c.t === 'durchsagen') return void (S.durchsagen = c.row || []);
   if (c.t === 'chatbusy') return void setChatBusy(c.row);
   if (c.t === 'tage') { const next = { ...S.tage }; if (c.del != null) delete next[c.del]; else next[c.row.id] = c.row; return void (S.tage = next); }
   const list = S[c.t];
@@ -217,6 +241,7 @@ async function loadState() {
   S.claudeInfos = st.claude_infos || '';
   S.antraege = st.antraege || [];
   S.sperren = st.sperren || {};
+  S.meldungen = st.meldungen || []; S.durchsagen = st.durchsagen || []; S.push = st.push || {};
   S.chatReady = !!st.chat?.ready;
   S.chatLast = st.chat?.last || '';
   // Nach einem Update läuft im Handy noch der alte Stand der App: Hinweis zum Neuladen zeigen

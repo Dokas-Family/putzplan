@@ -16,6 +16,7 @@
   import Admin from './views/Admin.svelte';
   import Chat from './views/Chat.svelte';
   import Pflicht from './sheets/Pflicht.svelte';
+  import Hinweis from './sheets/Hinweis.svelte';
 
   // Fünf Reiter für alle. Die Verwaltung (nur Admins) steht am Handy unter „Familie“ (Zahnrad) und „Ich“.
   const NAV = [
@@ -77,7 +78,6 @@
   $effect(() => { if (S.phase === 'app' && G.me && !restored) { restored = true; restore(S.tab); } });
 
   // Durchsagen kommen bei offenen Apps sofort als Meldung an
-  $effect(() => { if (S.say && S.say.from !== S.meId) toast(`Durchsage von ${mName(S.say.from)}: ${S.say.text}`, 8000); });
 
   // Beim Öffnen fragen, ob Benachrichtigungen an sollen: einmal je Person und App-Start, kurz nachdem die App steht
   let asked;
@@ -132,9 +132,10 @@
     </div>
   {/if}
 {/each}
-{#if G.me && G.pflicht.length}
+{#if G.me && G.hinweise.length}
+  {@const h = G.hinweise[0]}
   <div class="sheet-bg pflicht-bg" transition:fade={{ duration: 120 }}>
-    <div class="sheet big">{#key G.pflicht[0].id}<Pflicht a={G.pflicht[0]} rest={G.pflicht.length} />{/key}</div>
+    <div class="sheet big">{#key h.id}{#if h.k === 'vote'}<Pflicht a={h.x} rest={G.hinweise.length} />{:else}<Hinweis {h} rest={G.hinweise.length} />{/if}{/key}</div>
   </div>
 {/if}
 {#if ui.toast}{#key ui.toast.id}<div class="toast" transition:fade={{ duration: 120 }}>{ui.toast.msg}</div>{/key}{/if}

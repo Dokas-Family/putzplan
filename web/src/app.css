@@ -472,3 +472,9 @@ h1{font-weight:650;letter-spacing:-.02em}h2{font-weight:600}
 .menu .row{padding:11px 0}
 .stats div{background:var(--soft);border-radius:10px}
 .vhint{margin:8px 14px 0;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,.1);color:#fff;font-size:13px;text-align:center}
+.btn.wide{width:100%;justify-content:center}
+.hw-text{margin:6px 0 10px;padding:10px 12px;border-radius:12px;background:var(--soft);font-size:15px;line-height:1.45;white-space:pre-wrap}
+.hw-video{width:100%;max-height:46vh;border-radius:12px;background:#000;margin:4px 0 8px}
+.hw .f{margin-top:10px}
+.pick.col{flex-direction:column;align-items:stretch}.pick.col button{text-align:left}
+.filebtn{cursor:pointer}

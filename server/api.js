@@ -7,6 +7,7 @@ import { ensurePlan, initPlan, takeBack, freeUp, tell, fixDays } from './plan.js
 import { soon, reviewNow, reviewerReady, heard, fotoJetzt, fotoKommentar } from './reviewer.js';
 import { antraegeFor, chatLast, chatReady } from './chat.js';
 import { vorschlagen, wennAngenommen, stand } from './abstimmung.js';
+import { meldungenFor, durchsagenFor, pushStand } from './meldungen.js';
 import { sperrenBald, nichtGesperrt, sperren, strafe, strafenWeg, punkteVon } from './quote.js';
 import * as L from '../shared/logic.js';
 
@@ -123,6 +124,9 @@ on('GET', '/api/state', 'member', ({ me }) => {
     claude: me.role === 'admin' ? reviewerReady() : undefined, // ist ein API-Schlüssel eingetragen?
     claude_infos: me.role === 'admin' ? getMeta('claude_infos') || '' : undefined, // was Claude über die Familie wissen soll
     antraege: antraegeFor(me), // Anträge, die Claude für die Admins gestellt hat
+    meldungen: meldungenFor(me), // Mogeln melden (anonym)
+    durchsagen: durchsagenFor(me),
+    push: me.role === 'admin' ? pushStand() : undefined, // wer Benachrichtigungen bekommt
     chat: { ready: chatReady(), last: chatLast(me.id) },
     older: !!q.get("select 1 as x from entries where created_at < ? and status = 'done' limit 1", since40()),
   };
@@ -709,13 +713,7 @@ on('POST', '/api/tasks/:id/assign', 'admin', ({ p, body, me }) => {
   addLog(me, `hat ${m.name} „${t.title}“ zugewiesen`, [{ t: 'entries', id, del: true, only: { status: 'todo' } }]);
   emitEntry(id);
 });
-on('POST', '/api/announce', 'admin', ({ body, me }) => {
-  const text = str(body.text, 200);
-  if (!text) throw new Fail(400, 'Die Nachricht ist leer');
-  notify(q.all('select id from members where active = 1 and id <> ?', me.id).map(m => m.id), `Durchsage von ${me.name}`, text);
-  emitSay({ from: me.id, text });
-  addLog(me, `hat eine Durchsage geschickt: „${text}“`);
-});
+// Durchsagen und Meldungen: server/meldungen.js
 
 // ---------- Admin: Familie, Regeln, Einladung, Protokoll ----------
 /** Was an einer Person zu den Regeln gehört und nur per Abstimmung aller Admins geändert wird. */

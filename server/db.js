@@ -96,6 +96,12 @@ db.exec(`
     begin select raise(abort, 'Notizen werden nie gelöscht'); end;
   create trigger if not exists notizen_kein_aendern before update on notizen
     begin select raise(abort, 'Notizen werden nie geändert'); end;
+  create table if not exists meldungen (id text primary key, member_id text, entry_id text, by text, text text, video text, at text, status text, decided_by text, decided_at text, gold integer, strafe text, strafe_bis text, falsch integer, notiz text, gesehen text);
+  create trigger if not exists meldungen_kein_loeschen before delete on meldungen
+    begin select raise(abort, 'Meldungen werden nie gelöscht'); end;
+  create table if not exists durchsagen (id integer primary key autoincrement, from_id text, text text, at text, gelesen text);
+  create trigger if not exists durchsagen_kein_loeschen before delete on durchsagen
+    begin select raise(abort, 'Durchsagen werden nie gelöscht'); end;
 `);
 
 const COLS = {

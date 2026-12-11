@@ -15,6 +15,7 @@
   import Antraege from '../sheets/Antraege.svelte';
   import DutyPick from '../sheets/DutyPick.svelte';
   import Woche from '../sheets/Woche.svelte';
+  import Melden from '../sheets/Melden.svelte';
 
   const c = $derived(G.calc), d = $derived(c.d), plan = $derived(c.plan);
   const dateLabel = $derived(d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }));
@@ -83,6 +84,7 @@
 <div class="narrow">
   <div class="top">
     <div class="grow"><h1>Familie</h1><p class="sub">{dateLabel}</p></div>
+    <button class="icb lg" onclick={() => open(Melden)} aria-label="Mogeln melden" title="Mogeln melden (anonym)"><Icon name="shield-alert" /></button>
     {#if G.admin}<button class="icb lg" onclick={toAdmin} aria-label="Verwaltung"><Icon name="settings" /></button>{/if}
   </div>
 
@@ -114,7 +116,7 @@
           <Rings white={p.q7?.pct == null ? null : p.q7.pct / 100} gold={p.gold7} size={46} label={m.emoji} emoji bad={!!S.sperren[m.id]} />
         {/if}
         <span class="grow">
-          <b>{m.name}{#if royals.some(r => r.m.id === m.id)}{' '}<Icon name="crown" size={13} />{/if}{#if S.sperren[m.id]}{' '}<Icon name="lock" size={13} />{/if}</b>
+          <b>{m.name}{#if royals.some(r => r.m.id === m.id)}{' '}<Icon name="crown" size={13} />{/if}{#if S.sperren[m.id]}{' '}<Icon name="lock" size={13} />{/if}{#if G.strafenAktiv.some(x => x.member_id === m.id)}{' '}<Icon name="shield-alert" size={13} />{/if}{#if G.admin && !S.push[m.id]}{' '}<span title="Keine Benachrichtigungen auf dem Handy"><Icon name="bell-off" size={13} /></span>{/if}</b>
           {#if seg === 'heute'}
             <small class="st c-{col}">{text}{p.goldH > 0 ? ` · Gold ${Math.round(100 * p.goldH)} %` : ''}</small>
           {:else}
@@ -126,7 +128,7 @@
       </button>
     {/each}
     <div class="legend">
-      <span><i class="lg-w"></i>Dienste</span><span><i class="lg-g"></i>Anteil an den Extras</span>
+      <span><i class="lg-w"></i>Dienste</span><span><i class="lg-g"></i>Anteil an den Extras</span>{#if G.admin && G.active.some(m => !S.push[m.id])}<span><Icon name="bell-off" size={12} />ohne Benachrichtigung</span>{/if}
       {#if seg === 'woche'}<button class="link" onclick={() => open(Woche)}>Woche im Detail</button>{/if}
     </div>
   </section>

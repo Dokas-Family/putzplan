@@ -1010,3 +1010,46 @@ test('Video-Pflicht: gilt für Dienste und Extras, nicht für Belohnungen', asyn
   assert.equal(L.videoPflicht({ video_pflicht: true }, { task_id: 'bonus' }), false);
   assert.equal(L.videoPflicht({ video_pflicht: false }, { task_id: 't1' }), false);
 });
+
+test('Mogeln melden: anonym, nur mit Video, Admin entscheidet, Person bestätigt die Strafe', async () => {
+  const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(88, 7)]);
+  const head = { 'Content-Type': 'video/mp4', 'X-Putzplan': '1' };
+  assert.equal((await lily.post('/api/meldungen', { member_id: MIA, text: 'kurz' })).status, 400);
+  assert.equal((await lily.post('/api/meldungen', { member_id: LILY, text: 'Ich melde mich selbst, geht nicht.' })).status, 400);
+  const r = await lily.post('/api/meldungen', { member_id: MIA, text: 'Trockner nur zugemacht, die Wäsche war noch drin.' });
+  assert.equal(r.status, 200);
+  // ohne Video sieht der Admin noch nichts
+  assert.ok(!(await admin.get('/api/state')).meldungen.some(x => x.id === r.id));
+  assert.equal((await mia.send(`/api/meldungen/${r.id}/video`, mp4, head)).status, 404); // nur wer gemeldet hat
+  assert.equal((await lily.send(`/api/meldungen/${r.id}/video`, mp4, head)).status, 200);
+  const st = await admin.get('/api/state'), m = st.meldungen.find(x => x.id === r.id);
+  assert.equal(m.status, 'offen');
+  assert.ok(m.video?.startsWith('meldung-'));
+  assert.ok(!('by' in m) && !JSON.stringify(st.meldungen).includes(LILY)); // anonym
+  assert.equal((await mia.get('/api/state')).meldungen.length, 0); // die Person sieht vor der Entscheidung nichts
+  assert.equal((await mia.raw(`/photos/${m.video}`)).status, 403); // das Video nur für Admins
+  assert.equal((await mia.post(`/api/meldungen/${r.id}/decide`, { urteil: 'bestaetigt', gold: 'hart' })).status, 403);
+  const d = await admin.post(`/api/meldungen/${r.id}/decide`, { urteil: 'bestaetigt', gold: 'hart', strafe: 'Handy weg', bis: '2999-01-01' });
+  assert.equal(d.status, 200);
+  assert.equal(db.prepare("select count(*) as n from entries where member_id = ? and task_id = 'warn' and points = -25 and status = 'done'").get(MIA).n, 1);
+  assert.equal(db.prepare("select risiko from notizen where member_id = ? and anlass = 'Meldung'").get(MIA).risiko, 'hoch');
+  assert.throws(() => db.prepare('delete from meldungen').run());
+  const ms = (await mia.get('/api/state')).meldungen;
+  assert.equal(ms[0].strafe, 'Handy weg');
+  assert.ok(!('video' in ms[0]) && !('by' in ms[0]));
+  assert.equal((await mia.post(`/api/meldungen/${r.id}/gesehen`)).status, 200);
+  assert.ok((await mia.get('/api/state')).meldungen[0].gesehen[MIA]);
+  assert.equal((await admin.post(`/api/meldungen/${r.id}/decide`, { urteil: 'abgewiesen' })).status, 409);
+});
+
+test('Durchsage bleibt, bis sie gelesen ist', async () => {
+  const r = await admin.post('/api/announce', { text: 'Um 17 Uhr kommt Besuch!' });
+  assert.equal(r.status, 200);
+  assert.ok(r.an >= 2);
+  let d = (await lily.get('/api/state')).durchsagen.find(x => x.id === r.id);
+  assert.ok(d && !d.gelesen[LILY]);
+  assert.equal((await lily.post(`/api/durchsagen/${r.id}/gelesen`)).status, 200);
+  d = (await lily.get('/api/state')).durchsagen.find(x => x.id === r.id);
+  assert.ok(d.gelesen[LILY]);
+  assert.throws(() => db.prepare('delete from durchsagen').run());
+});

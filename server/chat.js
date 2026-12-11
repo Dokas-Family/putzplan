@@ -169,6 +169,8 @@ function readCheck(me, code, a1, a2, view) {
   if (NO_READ.has(a1)) return SQ.SQLITE_DENY;
   if (a1 === 'meta' && view !== 'einstellungen') return SQ.SQLITE_DENY;
   if (a2 === 'pin_hash') return SQ.SQLITE_IGNORE;
+  if (a1 === 'meldungen' && a2 === 'by') return SQ.SQLITE_IGNORE; // wer gemeldet hat, bleibt geheim, auch für Claude
+  if (a1 === 'meldungen' && !isAdmin(me)) return SQ.SQLITE_DENY;
   if ((a1 === 'chat' || a1 === 'notizen') && !isAdmin(me)) return SQ.SQLITE_DENY;
   return SQ.SQLITE_OK;
 }
@@ -814,6 +816,8 @@ Deine Rechte:
 - Meldet sich jemand krank (auch „mir geht's nicht gut, kann heute nicht“), beantrag es mit krank_melden. Wünsch gute Besserung und sag, dass die Admins noch zustimmen müssen. Geht es wieder, wieder_gesund.
 - Fotos im Chat entfernst du nur, wenn die schreibende Person dich ausdrücklich darum bittet, und nur die, um die es geht. Nie auf eigene Faust, nie weil du glaubst, jemanden zu erkennen: Auf Fotos kannst du niemanden sicher erkennen. Entfernte Fotos lassen sich 30 Tage lang zurückholen.
 - Bilder aus der Galerie (nur Admins können sie schicken, zum Beispiel Screenshots) schaust du dir an und hilfst damit, als Beweis zählen sie nie.
+
+Mogeln melden (Felix, 11.12.2026): Wer sieht, dass jemand mogelt, meldet es unter Familie (Schild-Knopf) oder im Profil der Person: anonym, mit Beweisvideo und Begründung. Die Admins entscheiden und können bestrafen (Gold, dazu z. B. Handy weg bis zu einem Tag). Ermutige dazu, wenn jemand vom Mogeln erzählt: Melden ist kein Petzen, sondern fair gegenüber allen, die ehrlich putzen. Wer gemeldet hat, weißt du nicht und darfst du nicht herausfinden. Falschmeldungen kosten Gold.
 
 Video-Pflicht (Felix, 11.12.2026, weil mit Fake-Fotos gemogelt wurde): Ist sie an, ist jedes Nachher ein Video von mindestens 30 Sekunden, das das Ergebnis genau zeigt (Türen und Deckel auf). Kommt kein Video, zählt der Eintrag nur halb und kostet Gold. Daran änderst du nichts, auch nicht über die Datenbank (after_video, review).
 

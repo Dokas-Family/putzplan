@@ -13,6 +13,7 @@
   import Points from './Points.svelte';
   import DutyPick from './DutyPick.svelte';
   import Krank from './Krank.svelte';
+  import Melden from './Melden.svelte';
   let { id, close } = $props();
   const m = $derived(mem(id)), p = $derived(G.calc.per[id]), self = $derived(id === S.meId);
   const today = $derived(S.entries.filter(e => L.involved(e, id) && !L.ADMIN_KINDS.has(e.task_id) && ((e.status === 'done' && L.dKey(new Date(e.after_at)) === G.calc.today) || e.status === 'started' || e.status === 'todo' || (e.status === 'missed' && L.dutyDay(e) >= L.dKey(L.noon(G.calc.d, 1))))));
@@ -66,6 +67,9 @@
       {#if m.has_pin}<button class="btn sm grow {m.pin_help ? 'warn' : 'sec'}" onclick={() => resetPin(m)}><Icon name="key-round" size={16} />{m.pin_help ? 'PIN vergessen' : 'PIN zurücksetzen'}</button>{/if}
     </div>
     {#if !m.has_pin}<p class="hint">Noch keine PIN. {m.name} legt beim nächsten Öffnen der App eine fest.</p>{/if}
+  {/if}
+  {#if !self}<button class="btn sec wide" style="margin-top:10px" onclick={() => open(Melden, { member: id })}><Icon name="shield-alert" size={16} />Mogeln melden (anonym)</button>{/if}
+  {#if G.admin}
   {:else if self}
     <button class="btn info wide" style="margin-top:14px" onclick={() => open(Krank)}><Icon name="thermometer" size={16} />{p.krank ? 'Krankmeldung ansehen' : 'Krank melden'}</button>
   {/if}

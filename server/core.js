@@ -95,6 +95,11 @@ export const emit = (table, r, { adminOnly = false } = {}) => send({ t: table, r
 /** Nur an eine Person (alle ihre Geräte) und die Admins, z. B. Chat-Nachrichten und Anträge. */
 export const emitTo = (memberId, table, r) => send({ t: table, row: out(table, r) }, false, memberId);
 export const emitRaw = (memberId, change) => send(change, false, memberId);
+/** Nur an die Geräte dieser einen Person, auch nicht an die Admins (z. B. Meldungen: wer gemeldet hat, bleibt geheim). */
+export function emitOnly(memberId, change) { // nicht in die Antwort an den Aufrufer (die geht an eine andere Person)
+  const line = `data: ${JSON.stringify(change)}\n\n`;
+  for (const c of clients) if (c.member === memberId) c.res.write(line);
+}
 /** Eine fertige Änderung an alle (z. B. festgeschriebene Tagesregeln). */
 export const emitAll = change => send(change, false);
 /** Den aktuellen Stand einer Zeile an die richtigen Geräte schicken (gibt es sie nicht mehr: als gelöscht). */

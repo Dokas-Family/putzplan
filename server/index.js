@@ -11,6 +11,9 @@ import { involved, videoPflicht, VIDEO_SEK } from '../shared/logic.js';
 import { dauer } from './reviewer.js';
 import { settings } from './db.js';
 import './api.js';
+import { videoDa, meldungVon, verteilen } from './meldungen.js';
+import { execFile } from 'node:child_process';
+import { q } from './db.js';
 
 const PORT = +process.env.PORT || 8080;
 // Hauptadresse ohne www: wer www.… öffnet, wird umgeleitet (sonst gäbe es zwei getrennte Anmeldungen)
@@ -87,9 +90,44 @@ async function upload(req, res, id, url) {
   json(res, 200, { ok: true, name, changes });
 }
 
+const MELDUNG_MAX = 120_000_000; // Beweisvideos kommen auch aus der Galerie und sind größer
+/** Beweisvideo zu einer Meldung: nur die Person, die gemeldet hat, und nur einmal. Danach geht die Meldung an die Admins. */
+async function meldungVideo(req, res, id) {
+  sameOrigin(req);
+  if (req.headers['x-putzplan'] !== '1') throw new Fail(403, 'Fremde Herkunft');
+  const sess = sessionOf(req), me = sess?.member_id ? row('members', sess.member_id) : null;
+  if (!me?.active) throw new Fail(401, 'Nicht angemeldet');
+  const m = meldungVon(id);
+  if (!m || m.by !== me.id) throw new Fail(404, 'Meldung nicht gefunden');
+  if (m.video) throw new Fail(409, 'Das Video ist schon da');
+  if (+req.headers['content-length'] > MELDUNG_MAX) throw new Fail(413, 'Das Video ist zu groß (höchstens 120 MB). Bitte kürzer aufnehmen.');
+  const buf = await new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', c => { size += c.length; if (size > MELDUNG_MAX) { reject(new Fail(413, 'Das Video ist zu groß')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+  const name = saveVideo(`meldung-${id}`, buf);
+  videoDa(id, name);
+  json(res, 200, { ok: true });
+  // Im Hintergrund in ein Format umwandeln, das jedes Handy abspielt (iPhone-Videos sind oft HEVC)
+  const src = videoFile(name), base = `meldung-${id}-k`, dst = videoFile(base + '.mp4');
+  if (src && dst) execFile('ffmpeg', ['-v', 'error', '-y', '-i', src, '-vf', 'scale=-2:min(720\\,ih)', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', dst], { timeout: 300_000 }, err => {
+    if (err) return logError('Beweisvideo umwandeln', err);
+    q.run('update meldungen set video = ? where id = ?', base + '.mp4', id);
+    verteilen();
+    if (name !== base + '.mp4') setTimeout(() => delVideo(name), 10 * 60e3); // wer gerade schaut, schaut zu Ende
+  });
+}
+
 function photo(req, res, path) {
-  if (!sessionOf(req)?.member_id) throw new Fail(401, 'Nicht angemeldet');
+  const sess = sessionOf(req);
+  if (!sess?.member_id) throw new Fail(401, 'Nicht angemeldet');
   const v = VIDEO.exec(path.slice('/photos/'.length));
+  if (v && v[1].startsWith('meldung-')) { // Beweisvideos nur für Admins, und nicht für die gemeldete Person
+    const m = q.get('select member_id from meldungen where id = ?', v[1].slice(8, 44));
+    if (row('members', sess.member_id)?.role !== 'admin' || !m || m.member_id === sess.member_id) throw new Fail(403, 'Nur für Admins');
+  }
   if (v) return video(req, res, videoFile(v[0]), v[2]);
   const m = /^\/photos\/([a-z0-9-]{8,80})(\.t)?\.jpg$/.exec(path);
   const f = m && photoFile(m[1], !!m[2]);
@@ -136,6 +174,8 @@ createServer(async (req, res) => {
     if (HOME && (req.headers['x-forwarded-host'] || req.headers.host) === 'www.' + HOME.host) { res.writeHead(301, { Location: HOME.origin + req.url }); return res.end(); }
     const up = req.method === 'POST' && /^\/api\/entries\/([a-z0-9-]{1,64})\/video$/i.exec(path);
     if (up) return await upload(req, res, up[1], url);
+    const mv = req.method === 'POST' && /^\/api\/meldungen\/([a-z0-9-]{1,64})\/video$/i.exec(path);
+    if (mv) return await meldungVideo(req, res, mv[1]);
     if (path.startsWith('/api/')) return await api(req, res, path, url);
     if (path.startsWith('/photos/')) return photo(req, res, path);
     return file(req, res, path);
