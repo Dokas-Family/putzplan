@@ -85,8 +85,10 @@
   <button class="go {kind}" onclick={fn} aria-label={label} title={label}><Icon name={icon} size={19} /></button>
 {/snippet}
 {#snippet gold(t)}
-  {@const n = L.goldStufe(t)}
-  {#if n}<span class="gstk" title={['', 'wenig Gold', 'mittel Gold', 'viel Gold'][n]} aria-label={['', 'wenig Gold', 'mittel Gold', 'viel Gold'][n]}>{#each Array(n) as _, i (i)}<Icon name="sparkle" size={12} />{/each}<em>{['', 'wenig', 'mittel', 'viel'][n]}</em></span>{/if}
+  {@const tk = t.task_id ? taskOf(t.task_id) : null}
+  {@const g = t.task_id ? { points: L.isDuty(t) ? 0 : +t.points || (tk ? L.ptsOf(tk) : 0), bonus: tk?.bonus } : t}
+  {@const n = L.goldStufe(g)}
+  {#if n}<span class="gstk" title={`+${L.goldWert(g)} Gold`} aria-label={`${L.goldWert(g)} Gold`}>{#each Array(n) as _, i (i)}<Icon name="sparkle" size={12} />{/each}<em>+{L.goldWert(g)}</em></span>{/if}
 {/snippet}
 {#snippet extraGo(fn)}
   {#if locked}<button class="go sec" onclick={lockHint} aria-label="Gesperrt, erst deine Dienste"><Icon name="lock" size={17} /></button>{:else}{@render go(fn)}{/if}
@@ -144,6 +146,7 @@
         <div class="row" data-anchor={e.id}>
           {@render tile(roomName(e))}
           <div class="grow"><b>{e.title}</b><small class="on">{#if isFoto(e)}{e.ai?.vorschlag ? 'Claudes Vorschlag ist da' : e.ai?.wartet ? 'Claude schaut sich die Fotos an' : `läuft seit ${mins(e.before_at)} Min`}{:else}läuft seit {mins(e.before_at)} Min{e.helpers.length ? ` · mit ${[e.member_id, ...e.helpers].filter(x => x !== me.id).map(mName).join(', ')}` : ''}{/if}</small></div>
+          {@render gold(e)}
           {#if e.member_id === me.id && isFoto(e)}
             <button class="icb" onclick={() => cancel(e)} aria-label="Abbrechen"><Icon name="x" size={16} /></button>
             <button class="btn ok sm" onclick={() => fotoWeiter(e)}><Icon name={e.after_photo ? 'wand-sparkles' : 'camera'} size={16} />Weiter</button>
@@ -169,7 +172,7 @@
         <div class="row" data-anchor={e.id}>
           {@render tile(roomName(e))}
           <div class="grow"><b>{e.title}</b><small>{roomName(e)}{e.fuer ? ` · für ${mName(e.fuer)}` : e.created_by === 'plan' ? '' : e.note === 'koch' ? ' · wer kocht, räumt auf' : ` · von ${mName(e.created_by)}`}{#if L.dutyDay(e) < c.today}{' · '}<span class="late">seit {L.DAYS[L.isoDay(new Date(e.created_at))]}</span>{/if}</small></div>
-          {#if +taskOf(e.task_id)?.bonus > 0}<span class="chip c-gold" title="Dieser Dienst bringt zusätzlich Gold"><Icon name="sparkles" size={13} />Extra-Gold</span>{/if}
+          {@render gold(e)}
           {#if my.joker && e.status === 'todo' && !G.rot}<button class="icb" onclick={() => jokerSetzen(e, my.joker)} aria-label="Joker einsetzen" title="Joker einsetzen"><Icon name="ticket" size={16} /></button>{/if}
           {@render go(() => start({ entry: e }))}
         </div>
@@ -178,6 +181,7 @@
         <div class="row" data-anchor={t.id}>
           {@render tile(t.room)}
           <div class="grow"><b>{t.title}</b><small>nur für dich{t.freq === 'monthly' ? ' · bis Monatsende' : t.freq === 'weekend' ? ' · dieses Wochenende' : ''}</small></div>
+          {@render gold(t)}
           {@render go(() => start({ task: t }))}
         </div>
       {/each}
@@ -186,6 +190,7 @@
           <div class="row" data-anchor={e.id}>
             <span class="tile c-brand"><Icon name="sparkles" /></span>
             <div class="grow"><b>{e.title}</b><small>selbst eingetragen</small></div>
+            {@render gold(e)}
             <button class="icb" onclick={() => dropEntry(e)} aria-label="Von der Liste nehmen"><Icon name="x" size={16} /></button>
             {@render go(() => start({ entry: e }))}
           </div>
@@ -238,6 +243,7 @@
         <div class="row">
           <span class="ava sm">{mem(e.member_id)?.emoji || '🙂'}</span>
           <div class="grow"><b>{e.title}</b><small>{mName(e.member_id)}{e.helpers.length ? ' + ' + e.helpers.map(mName).join(', ') : ''} · seit {mins(e.before_at)} Min</small></div>
+          {@render gold(e)}
           {#if e.pending.includes(me.id)}<span class="chip"><Icon name="hourglass" size={14} />Angefragt</span>
           {:else}<button class="btn sec sm" onclick={() => join(e)}><Icon name="handshake" size={16} />Helfen</button>{/if}
         </div>
@@ -246,6 +252,7 @@
         <div class="row">
           {@render tile(t.room)}
           <div class="grow"><b>{t.title}</b><small>{t.room} · ~{t.minutes} Min{#if L.overdueInPeriod(t, d)}{' · '}<span class="late">liegt {L.lateLabel(t)}</span>{/if}</small></div>
+          {@render gold({ ...t, pflicht: 0 })}
           {@render go(() => start({ task: t }))}
         </div>
       {:else}
@@ -266,6 +273,7 @@
           <div class="row">
             <span class="tile c-brand"><Icon name="sparkles" /></span>
             <div class="grow"><b>{e.title}</b><small>selbst eingetragen</small></div>
+            {@render gold(e)}
             <button class="icb" onclick={() => dropEntry(e)} aria-label="Von der Liste nehmen"><Icon name="x" size={16} /></button>
             {@render extraGo(() => start({ entry: e }))}
           </div>

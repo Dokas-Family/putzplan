@@ -507,3 +507,6 @@ h1{font-weight:650;letter-spacing:-.02em}h2{font-weight:600}
 /* Claude gesperrt ohne Benachrichtigungen (11.12.2026) */
 .lockc{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--muted)}
 .lockc b{display:block;color:var(--ink)}.lockc small{display:block;font-size:12.5px;line-height:1.35}
+
+/* Video zu lang (11.12.2026) */
+.recwarn{position:absolute;top:52px;left:16px;right:16px;margin:0;background:#e53935;color:#fff;padding:8px 12px;border-radius:12px;font-weight:650;font-size:14px;text-align:center}

@@ -28,6 +28,8 @@ export const REACTS = ['❤️', '👏', '😍', '🔥', '😂', '🤢', '🙈']
 export const DEFAULT_SETTINGS = { min_minutes: 2, koch_regel: true, tagesziel: 10, ziel_gross: 10, ziel_klein: 6, review_first: false, erinnerung: true, dienste: true, extras_sperre: false, claude_aktiv: true, claude_prueft: true, video_pflicht: false, rooms: {}, dienst_regeln: {} };
 /** Video-Pflicht (Felix, 11.12.2026, gegen Fake-Fotos): das Nachher ist ein Video von mindestens so vielen Sekunden. */
 export const VIDEO_SEK = 10; // Felix, 11.12.2026: 10 statt 30 Sekunden
+/** Videos sollen höchstens 30 Sekunden lang sein, im Notfall bis 1 Minute (dann endet die Aufnahme von selbst). */
+export const VIDEO_SOLL = 30, VIDEO_NOTFALL = 60;
 export const videoPflicht = (settings, e) => !!settings?.video_pflicht && !!e && !ADMIN_KINDS.has(e.task_id);
 /**
  * Dienstplan-Regeln je Person (settings.dienst_regeln[personId]):
@@ -311,7 +313,9 @@ export function goldBy(st, match) {
   return g;
 }
 /** Wie viel Gold eine Aufgabe bringt, in drei Stufen (für die Anzeige, Punkte sieht niemand): 1 wenig, 2 mittel, 3 viel. */
-export const goldStufe = t => { const p = (t?.pflicht ? 0 : ptsOf(t)) + (+t?.bonus || 0); return p <= 0 ? 0 : p <= 2 ? 1 : p <= 5 ? 2 : 3; };
+/** Wie viel Gold eine Aufgabe bringt (Dienste nur ihr Extra-Gold). */
+export const goldWert = t => (t?.pflicht ? 0 : ptsOf(t)) + (+t?.bonus || 0);
+export const goldStufe = t => { const p = goldWert(t); return p <= 0 ? 0 : p <= 2 ? 1 : p <= 5 ? 2 : 3; };
 /** Anteil am Gold (0 bis 1) je Person: nur wer mehr als nichts hat, bekommt ein Stück vom Ring. */
 export function goldShares(g) {
   const pos = Object.fromEntries(Object.entries(g).map(([id, v]) => [id, Math.max(0, v)]));

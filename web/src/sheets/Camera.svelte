@@ -4,6 +4,7 @@
   import { onDestroy } from 'svelte';
   import Icon from '../parts/Icon.svelte';
   import { G } from '../lib/store.svelte.js';
+  import { VIDEO_SOLL, VIDEO_NOTFALL } from '../../../shared/logic.js';
   import { toast } from '../lib/ui.svelte.js';
   let { label, kind = 'before', noVideo = false, minSek = 0, close } = $props();
   // Muss vor 'mode' stehen: sonst stürzt die Kamera beim Öffnen ab (11.12.2026, Video-Pflicht ging deshalb nicht)
@@ -14,7 +15,7 @@
   let mode = $state(kind !== 'beweis' && !noVideo && videoType() ? 'video' : 'foto'), rec = $state.raw(null), secs = $state(0), torch = $state(false), torchOk = $state(false);
   let facing = 'environment', fakeTimer;
   // svelte-ignore state_referenced_locally
-  const dev = import.meta.env.DEV, MAX = minSek ? minSek + 30 : 15;
+  const dev = import.meta.env.DEV, MAX = VIDEO_NOTFALL; // 10 bis 30 Sekunden, im Notfall bis 1 Minute
   const two = n => String(n).padStart(2, '0');
   // svelte-ignore state_referenced_locally
   const canVideo = !!videoType() && kind !== 'beweis' && (!noVideo || !!minSek); // Nachweis für Claude und Foto-Aufgabe: nur Foto
@@ -119,7 +120,8 @@
     {:else}
       <!-- svelte-ignore a11y_media_has_caption -->
       <video bind:this={video} autoplay playsinline muted></video>
-      {#if rec}<div class="recbar"><i></i>{two(Math.floor(secs / 60))}:{two(secs % 60)} {minSek && secs < minSek ? `· noch ${minSek - secs} s` : `/ ${two(Math.floor(MAX / 60))}:${two(MAX % 60)}`}</div>{/if}
+      {#if rec}<div class="recbar"><i></i>{two(Math.floor(secs / 60))}:{two(secs % 60)} {minSek && secs < minSek ? `· noch ${minSek - secs} s` : secs < VIDEO_SOLL ? `/ 00:${two(VIDEO_SOLL)}` : `· jetzt stoppen`}</div>
+        {#if secs >= VIDEO_SOLL}<p class="recwarn">Bitte stoppen. Länger als 30 Sekunden nur im Notfall, nach 1 Minute ist Schluss.</p>{/if}{/if}
     {/if}
   </div>
   {#if minSek && !shot && !error && !rec && mode === 'video'}

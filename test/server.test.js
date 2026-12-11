@@ -1070,6 +1070,8 @@ test('Extra-Gold einer Aufgabe zählt auch bei Diensten, Gold-Stärke in drei St
   assert.equal(L.goldStufe({ points: 8 }), 3);
   assert.equal(L.goldStufe({ points: 8, pflicht: 1 }), 0);
   assert.equal(L.goldStufe({ points: 8, pflicht: 1, bonus: 10 }), 3);
+  assert.equal(L.goldWert({ points: 4, bonus: 5 }), 9);
+  assert.equal(L.goldWert({ points: 4, pflicht: 1 }), 0);
 });
 
 test('Claude gibt es nur mit Benachrichtigungen', async () => {

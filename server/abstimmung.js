@@ -60,7 +60,7 @@ const REGEL = {
   dienste: ['Dienstplan', 'Ist er aus, verteilt die App keine Dienste mehr, dann zählt nur das Tagesziel in Punkten.'],
   extras_sperre: ['Extras erst nach den eigenen Diensten', 'Extras gehen erst, wenn die eigenen Dienste erledigt sind.'],
   claude_aktiv: ['Claude in der App', 'Chat, Kommentare und Hilfe von Claude.'],
-  video_pflicht: ['Nachher als Video (10 Sekunden)', 'Wer etwas abhakt, filmt das Ergebnis mindestens 10 Sekunden lang statt eines Fotos. Gegen Fake-Fotos.'],
+  video_pflicht: ['Nachher als Video (10 bis 30 Sekunden)', 'Wer etwas abhakt, filmt das Ergebnis mindestens 10 Sekunden lang statt eines Fotos. Gegen Fake-Fotos.'],
   claude_prueft: ['Claude prüft Fotos', 'Claude schaut sich Vorher- und Nachher-Fotos an und hakt Eindeutiges ab.'],
 };
 const PERSON = {

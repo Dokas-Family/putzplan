@@ -105,6 +105,8 @@
     await open(PushAsk, { kind });
     asking = false;
   }
+  // Nicht mehr angemeldet (z. B. abgelaufen): die Abfrage gehört dann nicht über „Wer bist du?“
+  $effect(() => { if (S.phase !== 'app') for (const s of ui.sheets) if (s.comp === PushAsk) s.close(); });
   let askedFor;
   $effect(() => {
     const id = S.phase === 'app' ? S.meId : null;
