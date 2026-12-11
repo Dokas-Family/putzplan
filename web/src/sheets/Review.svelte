@@ -36,7 +36,7 @@
   <div class="row">
     <span class="ava sm">{mem(cur.member_id)?.emoji || '🙂'}</span>
     <div class="grow"><b>{cur.title}</b><small>{mName(cur.member_id)}{cur.helpers.length ? ' mit ' + cur.helpers.map(mName).join(', ') : ''} · {time(cur.after_at)} · +{cur.points} P</small></div>
-    {#if cur.review === 'ok'}<span class="chip c-ok"><Icon name="check" size={14} />Geprüft</span>{:else if cur.review === 'nach'}<span class="chip c-warn">Nachbessern</span>{/if}
+    {#if cur.review === 'ok'}<span class="chip c-ok"><Icon name="check" size={14} />Geprüft</span>{:else if cur.review === 'nach'}<span class="chip c-warn">Nur teilweise</span>{/if}
   </div>
   <Pair entry={cur} />
   {#if isFoto(cur)}
@@ -54,12 +54,12 @@
     {/if}
   {/if}
   {#if asking}
-    <label class="f" for="rv-note">Was soll besser werden? (optional)</label>
+    <label class="f" for="rv-note">Was fehlt noch? (optional)</label>
     <!-- svelte-ignore a11y_autofocus -->
     <input id="rv-note" class="inp" bind:value={note} maxlength="200" autofocus placeholder="z. B. Unter dem Tisch bitte nochmal" onkeydown={e => e.key === 'Enter' && verdict('nach')} />
     <div class="quick" style="margin-top:10px">
       <button class="btn sec" onclick={() => (asking = false)}>Zurück</button>
-      <button class="btn warn" onclick={() => verdict('nach')}><Icon name="rotate-ccw" size={16} />Zurückgeben</button>
+      <button class="btn warn" onclick={() => verdict('nach')}><Icon name="rotate-ccw" size={16} />Nur teilweise</button>
     </div>
   {:else}
     {#if cur.ai?.at}
@@ -70,10 +70,10 @@
     {/if}
     <div class="btns3">
       <button class="btn ok" disabled={busy} onclick={() => verdict('ok')}><Icon name="check" size={16} />Passt</button>
-      <button class="btn warn" disabled={busy} onclick={() => (asking = true)}><Icon name="rotate-ccw" size={16} />Nochmal</button>
+      <button class="btn warn" disabled={busy} onclick={() => (asking = true)}><Icon name="rotate-ccw" size={16} />Teilweise</button>
       <button class="btn bad" disabled={busy} onclick={() => confirm(`Ablehnen? ${mName(cur.member_id)} verliert die Punkte und die Aufgabe ist wieder offen.`) && verdict('reject')}><Icon name="x" size={16} />Ablehnen</button>
     </div>
-    <p class="hint">Nochmal: geht mit Hinweis zurück, die Punkte bleiben erst mal stehen. Ablehnen: Punkte weg, Aufgabe wieder offen.</p>
+    <p class="hint">Teilweise: nur halb gemacht. Geht mit Hinweis zurück und zählt in der Quote halb, bis nachgebessert ist. Ablehnen: gar nicht gemacht, Punkte weg, zählt in der Quote als nicht erledigt.</p>
     {#if !only && G.queue.length > 1}<button class="link" onclick={allOk}><Icon name="check-check" size={14} />Alle {G.queue.length} passen</button>{/if}
   {/if}
 {:else}

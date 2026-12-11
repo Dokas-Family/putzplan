@@ -904,3 +904,48 @@ test('Offene Abstimmung kommt mit Stimmen und Vorschlag als Objekt in der App an
   }
   await admin.post(`/api/antraege/${r.abstimmung.id}/decide`, { accept: false });
 });
+
+test('Quote: erledigt voll, teilweise halb, verpasst und abgegeben null, frei zählt nicht', () => {
+  const k = '2026-12-10', at = '2026-12-10T08:00:00.000Z', e = (status, extra = {}) => ({ id: Math.random().toString(36), task_id: 't', member_id: 'a', created_by: 'plan', created_at: at, status, ...extra });
+  const st = { entries: [e('done'), e('done', { review: 'nach' }), e('missed'), e('rejected', { note: 'abgegeben' }), e('todo', { member_id: 'b', vorher: 'a' }), e('rejected', { note: 'abgebrochen' })] };
+  const t = L.quoteTag(st, 'a', k);
+  assert.deepEqual([t.soll, t.ist, t.erledigt, t.teilweise, t.verpasst, t.abgegeben], [5, 1.5, 1, 1, 1, 2]);
+  assert.equal(L.quote(st, 'a', new Date(2026, 11, 10, 15), 7).pct, 30);
+  st.entries.push({ id: 'f', task_id: 'frei', member_id: 'a', status: 'done', period: k, created_at: at });
+  assert.equal(L.quoteTag(st, 'a', k).soll, 2, 'an freien Tagen zählt nur Erledigtes');
+  assert.equal(L.quoteFarbe(59), 'bad'); assert.equal(L.quoteFarbe(79), 'warn'); assert.equal(L.quoteFarbe(80), 'ok'); assert.equal(L.quoteFarbe(null), '');
+});
+
+test('Sperre bei Rot und Nachholpflicht', async () => {
+  db.prepare("update entries set status = 'rejected' where task_id = 'frei' and member_id = ?").run(LILY); // Lily ist heute da
+  const gestern = new Date(Date.now() - 864e5).toISOString(), ids = [];
+  const t = db.prepare("select id, title from tasks where active = 1 and pflicht = 1 and per_person = 0 and leicht = 1 and kinder = 0 limit 1").get();
+  for (let i = 0; i < 6; i++) { const id = 'q-' + i; ids.push(id); db.prepare("insert into entries (id, task_id, title, member_id, period, slot, status, points, created_at, created_by, helpers) values (?, ?, ?, ?, ?, ?, 'missed', 0, ?, 'plan', '[]')").run(id, t.id, t.title, LILY, 'q' + i, '', gestern); }
+  await admin.post('/api/entries/reward', { kind: 'bonus', member_id: ADMIN, points: 1, reason: 'Test' }); // irgendeine Änderung: die Quote wird nachgerechnet
+  await wait(2200);
+  let st = await lily.get('/api/state');
+  assert.ok(L.quote(st, LILY, new Date(), 7).pct < L.QUOTE.rot);
+  assert.ok(st.sperren[LILY], 'Lily ist rot');
+  let r = await lily.post('/api/entries/adhoc', { kind: 'extra', title: 'Schnell was' });
+  assert.equal(r.status, 403); assert.match(r.error, /rot/);
+  r = await admin.post('/api/entries/reward', { kind: 'frei', member_id: LILY, when: 1 });
+  assert.equal(r.status, 403); assert.match(r.error, /rot/);
+  // Nachholen: kommt beim Verteilen zur selben Person, bleibt nachzuholen, wenn neu verteilt wird
+  db.prepare("insert into meta (key, value) values ('nachholen', ?) on conflict (key) do update set value = excluded.value").run(JSON.stringify([{ member_id: LILY, task_id: t.id, title: t.title, seit: L.dKey(new Date(Date.now() - 864e5)) }]));
+  await admin.post('/api/plan/redo');
+  const nach = () => lily.get('/api/state').then(s => s.entries.filter(e => e.status === 'todo' && e.title.startsWith('Nachholen: ')));
+  let n = await nach();
+  assert.equal(n.length, 1); assert.equal(n[0].member_id, LILY); assert.equal(n[0].task_id, t.id);
+  await admin.post('/api/plan/redo');
+  n = await nach();
+  assert.equal(n.length, 1, 'nach dem Neu-Verteilen wieder da');
+  // Selbst streichen zählt als abgegeben; Claudes Datenbank kann Verpasstes nicht erlassen
+  r = await admin.del(`/api/entries/${n[0].id}`); // Admin streicht den Dienst eines anderen: einfach weg
+  assert.equal(r.status, 200);
+  // Wieder grün: Verpasstes zählt nicht mehr (nur im Test direkt in der Datenbank)
+  db.prepare(`update entries set status = 'rejected' where id in (${ids.map(() => '?').join(',')})`).run(...ids);
+  await admin.post('/api/entries/reward', { kind: 'bonus', member_id: ADMIN, points: 1, reason: 'Test' });
+  await wait(2200);
+  st = await lily.get('/api/state');
+  assert.ok(!st.sperren[LILY], 'Sperre aufgehoben');
+});

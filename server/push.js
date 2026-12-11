@@ -1,10 +1,11 @@
 // Push-Benachrichtigungen und der stündliche Wecker (Waschtag, Tagesziel).
 import * as webpush from 'web-push';
 import { q, getMeta, setMeta, logicState, purgeChatPhotos } from './db.js';
-import { isoDay, isAway, goalOf, dayPoints, buildIndex, planOn, dutiesOn, isOpen } from '../shared/logic.js';
+import { isoDay, isAway, goalOf, dayPoints, buildIndex, planOn, dutiesOn, isOpen, dKey } from '../shared/logic.js';
 import { ensurePlan, tell, fixDays } from './plan.js';
 import { sweep } from './reviewer.js';
 import { logError } from './core.js';
+import { sperrenPruefen, wochenbericht } from './quote.js';
 
 let keys = getMeta('vapid');
 if (!keys) { keys = webpush.generateVAPIDKeys(); setMeta('vapid', keys); }
@@ -28,6 +29,7 @@ function hourly(d) {
   fixDays(d); // kurz nach Mitternacht: Regeln für den neuen Tag festschreiben
   ensurePlan(d); // ab 4 Uhr: Dienstplan für den Tag
   sweep(); // Claude holt nach, was noch nicht angesehen ist
+  sperrenPruefen(d); // Quote nachrechnen: rot sperren, ab 70 % wieder frei
   if (d.getHours() === 3) purgeChatPhotos(); // Papierkorb der Chat-Fotos nach 30 Tagen leeren
   const st = logicState(), h = d.getHours(), wd = isoDay(d), tomorrow = wd % 7 + 1;
   const active = st.members.filter(m => m.active && !isAway(m, d));
@@ -42,6 +44,13 @@ function hourly(d) {
         if (open.length) notify(m.id, open.length === 1 ? 'Ein Dienst ist noch offen' : `Noch ${open.length} Dienste offen`, open.map(e => e.title).join(', '));
       }
     }
+    if (h === 20 && st.settings.erinnerung) { // zweite Erinnerung: sonst morgen nachholen
+      for (const m of active) {
+        const open = dutiesOn(ix, m.id, d, d).filter(e => e.status === 'todo' && e.period === dKey(d));
+        if (open.length) notify(m.id, 'Letzte Erinnerung für heute', `Noch offen: ${open.map(e => e.title).join(', ')}. Was heute liegen bleibt, musst du morgen zusätzlich nachholen.`);
+      }
+    }
+    if (h === 19 && wd === 7) wochenbericht(d); // Sonntagabend: Quoten der Woche an die Admins
     return;
   }
   if (h === 17 && st.settings.erinnerung) {

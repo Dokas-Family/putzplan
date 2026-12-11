@@ -13,6 +13,7 @@
   import Action from '../sheets/Action.svelte';
   import Antraege from '../sheets/Antraege.svelte';
   import DutyPick from '../sheets/DutyPick.svelte';
+  import Woche from '../sheets/Woche.svelte';
 
   const c = $derived(G.calc), d = $derived(c.d), plan = $derived(c.plan);
   const dateLabel = $derived(d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }));
@@ -55,6 +56,8 @@
   }
 
   // ---------- Woche ----------
+  // Quote: wie viel jeder von seinen Diensten in den letzten 7 Tagen erledigt hat (schlechteste zuerst)
+  const quoten = $derived(plan ? G.active.map(m => ({ m, q: L.quote({ entries: S.entries }, m.id, new Date(S.now), 7) })).filter(x => x.q.soll > 0).sort((a, b) => (a.q.pct ?? 101) - (b.q.pct ?? 101)) : []);
   let seg = $state('woche');
   const field = $derived(seg === 'woche' ? 'week' : 'month');
   const ranked = $derived([...G.active].sort((a, b) => c.per[b.id][field] - c.per[a.id][field]));
@@ -106,6 +109,19 @@
       </button>
     {/each}
   </section>
+
+  {#if quoten.length}
+    <div class="sec-h"><h2>Quote (7 Tage)</h2><button class="link" onclick={() => open(Woche)}>Woche im Detail</button></div>
+    <section class="card list">
+      {#each quoten as { m, q } (m.id)}
+        <button class="row quote-row" onclick={() => open(Woche)}>
+          <span class="ava sm">{m.emoji}</span>
+          <span class="grow"><b>{m.name}{#if S.sperren[m.id]}{' '}<Icon name="lock" size={13} />{/if}</b><small>{q.erledigt} von {q.soll} erledigt{q.verpasst ? ` · ${q.verpasst} verpasst` : ''}{q.abgegeben ? ` · ${q.abgegeben} abgegeben` : ''}{q.teilweise ? ` · ${q.teilweise} teilweise` : ''}</small></span>
+          <span class="pct c-{L.quoteFarbe(q.pct)}">{q.pct ?? '–'}{q.pct != null ? ' %' : ''}</span>
+        </button>
+      {/each}
+    </section>
+  {/if}
 
   <div class="sec-h">
     <h2>Rangliste</h2>

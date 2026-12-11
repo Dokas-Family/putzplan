@@ -11,6 +11,7 @@
   import Royal from '../sheets/Royal.svelte';
   import Help from '../sheets/Help.svelte';
   import Krank from '../sheets/Krank.svelte';
+  import Woche from '../sheets/Woche.svelte';
 
   let room = $state('alle');
   const c = $derived(G.calc), me = $derived(G.me), d = $derived(c.d), plan = $derived(c.plan);
@@ -21,7 +22,8 @@
   const roomName = e => (e.task_id === 'adhoc' ? (String(e.note || '').startsWith('foto:') && e.note.slice(5)) || 'Extra' : taskOf(e.task_id)?.room || 'Extra');
   const ptsFor = e => (e.task_id === 'adhoc' ? e.points : L.ptsOf(taskOf(e.task_id))) + (e.fuer ? L.FUER_BONUS : 0);
   const locked = $derived(G.extrasLocked);
-  const lockHint = () => toast(`Erst deine Dienste, dann Extras. Noch ${G.myOpen.length} offen.`);
+  const lockHint = () => toast(G.rot ? `Deine Quote ist rot. Extras gehen erst wieder ab ${L.QUOTE.frei} %.` : `Erst deine Dienste, dann Extras. Noch ${G.myOpen.length} offen.`);
+  const q7 = $derived(plan ? L.quote({ entries: S.entries }, me.id, new Date(S.now), 7) : null);
 
   // Meins: nachbessern, läuft gerade, Dienste, Eigenes für mich
   const mine = $derived(S.entries.filter(e => L.involved(e, me.id)));
@@ -84,13 +86,17 @@
         <span><Icon name="flame" size={14} />{my.streak} {my.streak === 1 ? 'Tag' : 'Tage'}</span>
         <span><Icon name="star" size={14} />{my.today} heute</span>
         <span><Icon name="trophy" size={14} />{my.week} Woche</span>
+        {#if q7?.pct != null}<button class="link" onclick={() => open(Woche)}><i class="qdot c-{L.quoteFarbe(q7.pct)}"></i>{q7.pct} % Quote</button>{/if}
       </div>
     </div>
   </section>
 
+  {#if G.rot}
+    <button class="note c-bad" onclick={() => open(Woche)}><Icon name="lock" size={17} /><span class="grow">Deine Quote ist rot ({S.sperren[me.id]?.pct ?? q7?.pct} %). Keine Extras, kein Einlösen, kein freier Tag, bis du wieder bei {L.QUOTE.frei} % bist. Erledige deine Dienste und das Nachholen.</span><Icon name="chevron-right" size={16} /></button>
+  {/if}
   <button class="foto-big" class:locked onclick={fotoAufgabe}>
     <span class="fb-ic"><Icon name={locked ? 'lock' : 'camera'} size={26} /></span>
-    <span class="grow"><b>Foto-Aufgabe</b><small>{locked ? 'Erst deine Dienste, dann Extras' : 'Vorher-Foto, erledigen, Nachher-Foto. Claude erkennt, was du gemacht hast.'}</small></span>
+    <span class="grow"><b>Foto-Aufgabe</b><small>{locked ? (G.rot ? 'Gesperrt, deine Quote ist rot' : 'Erst deine Dienste, dann Extras') : 'Vorher-Foto, erledigen, Nachher-Foto. Claude erkennt, was du gemacht hast.'}</small></span>
     <Icon name="chevron-right" size={18} />
   </button>
 
@@ -112,7 +118,7 @@
       {#each fix as e (e.id)}
         <div class="row" data-anchor={e.id}>
           <span class="tile c-warn"><Icon name="rotate-ccw" /></span>
-          <div class="grow"><b>{e.title}</b><small><span class="late">Bitte nachbessern</span>{e.review_note ? `: ${e.review_note}` : ''}</small></div>
+          <div class="grow"><b>{e.title}</b><small><span class="late">Nur teilweise, zählt halb, bis du nachbesserst</span>{e.review_note ? `: ${e.review_note}` : ''}</small></div>
           {@render go(() => redo(e), 'Neues Nachher-Foto', 'camera', 'warn')}
         </div>
       {/each}

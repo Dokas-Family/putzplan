@@ -31,6 +31,7 @@ class Store {
   chatLast = $state(''); // wann Claude mir zuletzt geschrieben hat (aus dem Zustand)
   chatSeen = $state(''); // bis wann ich den Chat gelesen habe (pro Gerät)
   antraege = $state.raw([]); // Anträge an die Admins (Admins: alle offenen, sonst die eigenen)
+  sperren = $state.raw({}); // wer gerade rot ist (Quote unter 60 %): Person → { seit, pct }
   preselect = null; // Person, mit der das Gerät in der alten App angemeldet war
 }
 export const S = new Store();
@@ -68,7 +69,9 @@ export const G = {
   get plan() { return calc.plan; },
   /** Offene Dienste von mir. Solange es welche gibt, sind Extras gesperrt (wenn die Regel an ist). */
   get myOpen() { return me ? L.openDuties(calc.ix, me.id) : []; },
-  get extrasLocked() { return calc.plan && !!S.settings.extras_sperre && G.myOpen.length > 0; },
+  get extrasLocked() { return G.rot || (calc.plan && !!S.settings.extras_sperre && G.myOpen.length > 0); },
+  /** Bin ich gerade rot (Quote unter 60 %)? Dann keine Extras, kein Einlösen, kein freier Tag. */
+  get rot() { return !!S.sperren[S.meId]; },
   /** Neue Kommentare unter meinen Beiträgen oder als Antwort auf mich (für die Zahl am Fotos-Reiter). */
   get freshMine() {
     if (!me || !seen.base) return 0;
@@ -174,6 +177,7 @@ export const del = path => api('DELETE', path);
 
 /** Eine einzelne Änderung einspielen (aus der eigenen Antwort oder vom Live-Kanal). Doppelt schadet nicht. */
 export function apply(c) {
+  if (c.t === 'sperren') return void (S.sperren = c.row || {});
   if (c.t === 'settings') return void (S.settings = { ...L.DEFAULT_SETTINGS, ...c.row });
   if (c.t === 'say') return void (S.say = { ...c.row, at: Date.now() });
   if (c.t === 'chatbusy') return void setChatBusy(c.row);
@@ -201,6 +205,7 @@ async function loadState() {
   S.claude = !!st.claude;
   S.claudeInfos = st.claude_infos || '';
   S.antraege = st.antraege || [];
+  S.sperren = st.sperren || {};
   S.chatReady = !!st.chat?.ready;
   S.chatLast = st.chat?.last || '';
   // Nach einem Update läuft im Handy noch der alte Stand der App: Hinweis zum Neuladen zeigen

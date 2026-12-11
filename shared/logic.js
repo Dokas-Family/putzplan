@@ -218,6 +218,43 @@ export function dutyWeek(ix, id, today = new Date()) {
   return { total, done };
 }
 
+// ---------- Quote (Felix, 11.12.2026) ----------
+/** Ab hier ist man rot (gesperrt), und ab hier wieder frei. Unter so vielen Diensten im Zeitraum gibt es keine Quote. */
+export const QUOTE = { rot: 60, gelb: 80, frei: 70, min: 3 };
+export const quoteFarbe = pct => (pct == null ? '' : pct < QUOTE.rot ? 'bad' : pct < QUOTE.gelb ? 'warn' : 'ok');
+/**
+ * Wie viel von den eigenen Diensten erledigt wurde, je Tag. Erledigt zählt 1, „nur teilweise“ (beim Prüfen) ½,
+ * verpasst, abgelehnt und selbst abgegeben 0. Nicht gezählt: was noch offen ist, Tage mit frei oder krank,
+ * und was ein Admin einfach anders verteilt hat.
+ */
+export function quoteTag(st, id, k) {
+  const r = { soll: 0, ist: 0, erledigt: 0, teilweise: 0, verpasst: 0, abgegeben: 0, abgelehnt: 0 };
+  const frei = st.entries.some(e => e.task_id === 'frei' && e.status === 'done' && e.member_id === id && e.period === k);
+  for (const e of st.entries) {
+    if (!isDuty(e) || dutyDay(e) !== k) continue;
+    if (e.member_id === id) {
+      if (e.status === 'done') { r.soll++; if (e.review === 'nach') { r.ist += 0.5; r.teilweise++; } else { r.ist++; r.erledigt++; } }
+      else if (frei) continue;
+      else if (e.status === 'missed') { r.soll++; r.verpasst++; }
+      else if (e.status === 'rejected' && e.note === 'abgelehnt') { r.soll++; r.abgelehnt++; }
+      else if (e.status === 'rejected' && e.note === 'abgegeben') { r.soll++; r.abgegeben++; }
+    } else if (e.vorher === id && !frei) { r.soll++; r.abgegeben++; }
+  }
+  return r;
+}
+/** Quote über die letzten n Tage (heute mitgezählt, soweit schon erledigt). pct ist null, wenn es zu wenig Dienste waren. */
+export function quote(st, id, today = new Date(), n = 7) {
+  const sum = { soll: 0, ist: 0, erledigt: 0, teilweise: 0, verpasst: 0, abgegeben: 0, abgelehnt: 0 }, tage = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const k = dKey(noon(today, i)), t = quoteTag(st, id, k);
+    tage.push({ k, ...t });
+    for (const x of Object.keys(sum)) sum[x] += t[x];
+  }
+  return { ...sum, tage, pct: sum.soll >= QUOTE.min ? Math.round((100 * sum.ist) / sum.soll) : null };
+}
+/** Ist die Person gerade gesperrt (rot)? Der Server führt die Liste (meta „sperren“). */
+export const gesperrt = (st, id) => !!st?.sperren?.[id];
+
 /** Punktekonto: was an den letzten 35 Tagen über dem Tagesziel lag, minus Eingelöstes. */
 export function bank(ix, m, st, today = new Date()) {
   let earned = 0;

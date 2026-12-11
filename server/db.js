@@ -45,6 +45,7 @@ if (!hasCol('entries', 'before_video')) db.exec('alter table entries add column 
 if (!hasCol('entries', 'ai')) db.exec('alter table entries add column ai text'); // was Claude zu den Fotos meint (JSON)
 if (!hasCol('reactions', 'reply_to')) db.exec('alter table reactions add column reply_to text'); // Antwort auf einen Kommentar
 if (!hasCol('entries', 'pending')) db.exec("alter table entries add column pending text default '[]'"); // wer mithelfen möchte, aber noch nicht bestätigt ist
+if (!hasCol('entries', 'vorher')) db.exec('alter table entries add column vorher text'); // eigenen Dienst abgegeben: von wem (zählt in der Quote)
 if (!hasCol('entries', 'fuer')) db.exec('alter table entries add column fuer text'); // Dienst für jemand anderen übernommen: für wen
 if (!hasCol('members', 'ziel_min')) db.exec('alter table members add column ziel_min integer'); // eigenes Mindestziel pro Tag (sonst Standard)
 // Admin unter Aufsicht (Felix, 11.12.2026): Was der Person selbst nützt, gilt erst, wenn ein anderer Admin zustimmt
@@ -99,7 +100,7 @@ db.exec(`
 const COLS = {
   members: ['id', 'name', 'emoji', 'role', 'w_weekday', 'w_weekend', 'waschtag', 'active', 'pin_hash', 'sort', 'rain', 'titel', 'away_from', 'away_to', 'pin_help', 'ziel_min', 'aufsicht'],
   tasks: ['id', 'title', 'room', 'freq', 'day', 'minutes', 'points', 'leicht', 'per_person', 'active', 'proposed_by', 'pflicht', 'kinder'],
-  entries: ['id', 'task_id', 'title', 'member_id', 'period', 'slot', 'status', 'before_photo', 'before_at', 'after_photo', 'after_at', 'points', 'note', 'helpers', 'created_by', 'created_at', 'review', 'review_note', 'before_video', 'after_video', 'ai', 'pending', 'fuer'],
+  entries: ['id', 'task_id', 'title', 'member_id', 'period', 'slot', 'status', 'before_photo', 'before_at', 'after_photo', 'after_at', 'points', 'note', 'helpers', 'created_by', 'created_at', 'review', 'review_note', 'before_video', 'after_video', 'ai', 'pending', 'fuer', 'vorher'],
   reactions: ['id', 'entry_id', 'member_id', 'emoji', 'text', 'created_at', 'reply_to'],
   chat: ['id', 'member_id', 'role', 'text', 'photo', 'actions', 'cost', 'created_at', 'photo_weg', 'weg_at'],
   antraege: ['id', 'member_id', 'kind', 'points', 'day', 'reason', 'proof', 'status', 'by', 'decided_by', 'decided_at', 'note', 'created_at', 'vorschlag', 'stimmen'],
@@ -176,6 +177,7 @@ export function logicState() {
     entries: q.all("select * from entries where created_at >= ? or status in ('todo', 'started') order by created_at desc", since40()).map(r => out('entries', r)),
     settings: settings(),
     tage: tageMap(),
+    sperren: getMeta('sperren') || {},
   };
 }
 

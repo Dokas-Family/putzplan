@@ -8,6 +8,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { q, row, out, insert, patch, remove, getMeta, setMeta, settings, logicState } from './db.js';
 import { emit, emitDel, emitSettings, emitAll, now } from './core.js';
 import { notify } from './push.js';
+import { nachholenHeute, nachholenMerken } from './quote.js';
 import * as L from '../shared/logic.js';
 
 const tie = s => createHash('sha256').update(s).digest().readUInt32BE(0) / 2 ** 32;
@@ -87,7 +88,7 @@ export function makePlan(d = new Date(), st = logicState()) {
   // Wer heute krank ist, zählt beim Verteilen mit: Was auf ihn fiele, fällt aus, Hauptdienste übernimmt jemand anderes
   const krank = st.members.filter(m => m.active && L.weight(m, d) > 0 && L.krankAm(st, m.id, k)), ghost = new Set(krank.map(m => m.id));
   const alle = [...ppl, ...krank.filter(m => !ppl.includes(m))];
-  if (!ppl.length || !tasks.length) return [];
+  if (!ppl.length) return []; // auch ohne fällige Dienste: Nachholen kommt trotzdem
   const w = Object.fromEntries(alle.map(m => [m.id, L.weight(m, d)])); // nur das Pensum, keine Sonderregeln
   const cost = (id, t) => +t?.minutes || 5;
   const load = Object.fromEntries(alle.map(m => [m.id, 0])); // Minuten, die jemand heute schon hat
@@ -111,6 +112,18 @@ export function makePlan(d = new Date(), st = logicState()) {
     }
   }
   const made = [], todayTask = Object.fromEntries(alle.map(m => [m.id, {}]));
+  // Nachholpflicht: Verpasstes kommt zusätzlich zur selben Person zurück (zählt nicht zum Pensum, ist obendrauf)
+  for (const x of nachholenHeute(ppl.map(m => m.id), d)) {
+    const t = st.tasks.find(t2 => t2.id === x.task_id && t2.active);
+    if (!t) continue;
+    const i = tasks.indexOf(t), regulaer = i >= 0; // ist heute sowieso dran: dann bekommt sie genau diesen
+    const e = { id: randomUUID(), task_id: t.id, title: `Nachholen: ${t.title}`, member_id: x.member_id, period: L.periodOf(t, d), slot: regulaer ? '' : `nachholen-${x.member_id}`, status: 'todo', points: 0, created_at: d.toISOString(), created_by: 'plan', helpers: [], note: `nachholen:${x.seit}` };
+    try { insert('entries', e); } catch (err) { if (/UNIQUE/i.test(err.message)) continue; throw err; }
+    if (regulaer) tasks.splice(i, 1);
+    todayTask[x.member_id][L.taskKey(t.title)] = (todayTask[x.member_id][L.taskKey(t.title)] || 0) + 1;
+    st.entries.push(out('entries', row('entries', e.id)));
+    made.push(row('entries', e.id));
+  }
   for (const t of tasks) {
     const cands = alle.filter(m => darf(m, t));
     if (!cands.some(m => !ghost.has(m.id))) continue; // heute niemand da, der darf: bleibt offen
@@ -155,6 +168,8 @@ export function expire(d = new Date()) {
     if (!over) continue;
     patch('entries', e.id, { status: 'missed' });
     emit('entries', row('entries', e.id));
+    // Nachholpflicht, außer die Person hatte an dem Tag frei oder war krank
+    if (!q.get("select id from entries where task_id = 'frei' and status = 'done' and member_id = ? and period = ?", e.member_id, L.dutyDay(e))) nachholenMerken(e, d);
   }
 }
 
@@ -184,6 +199,7 @@ export function takeBack(d = new Date(), memberId = null) {
     if (L.dutyDay(r) !== k || (memberId && r.member_id !== memberId)) continue;
     remove('entries', r.id);
     emitDel('entries', r.id);
+    if (String(r.note || '').startsWith('nachholen:')) nachholenMerken(r, d); // bleibt nachzuholen, nur nicht heute
     gone.push(r);
   }
   return gone;

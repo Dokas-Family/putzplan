@@ -7,6 +7,7 @@ import { ensurePlan, initPlan, takeBack, freeUp, tell, fixDays } from './plan.js
 import { soon, reviewNow, reviewerReady, heard, fotoJetzt, fotoKommentar } from './reviewer.js';
 import { antraegeFor, chatLast, chatReady } from './chat.js';
 import { vorschlagen, wennAngenommen, stand } from './abstimmung.js';
+import { sperrenBald, nichtGesperrt, sperren } from './quote.js';
 import * as L from '../shared/logic.js';
 
 // ---------- Helfer ----------
@@ -21,7 +22,7 @@ const member = id => need('members', id, 'Person nicht gefunden');
 const entry = id => out('entries', need('entries', id, 'Eintrag nicht gefunden'));
 const nameOf = id => row('members', id)?.name || 'Jemand';
 const admins = () => q.all("select id from members where role = 'admin' and active = 1").map(m => m.id);
-const emitEntry = id => emit('entries', row('entries', id));
+const emitEntry = id => { emit('entries', row('entries', id)); sperrenBald(); }; // die Quote kann sich geändert haben
 const dayText = d => `${L.DAYS[L.isoDay(d)]}, ${d.getDate()}.${d.getMonth() + 1}.`;
 function addLog(me, text, undo) {
   const r = q.run('insert into log (at, member_id, text, undo) values (?, ?, ?, ?)', now(), me.id, text + logCtx.suffix, undo ? JSON.stringify(undo) : null);
@@ -49,6 +50,7 @@ const picker = () => q.all('select id, name, emoji, pin_hash from members where 
 const openDuties = id => q.all("select * from entries where member_id = ? and status in ('todo', 'started')", id).map(r => out('entries', r)).filter(L.isDuty);
 /** Mit Dienstplan gibt es Extras erst, wenn die eigenen Dienste erledigt sind. */
 function extrasAllowed(me) {
+  nichtGesperrt(me, 'Extras');
   const s = settings();
   if (!L.planOn(s, new Date()) || !s.extras_sperre) return;
   const n = openDuties(me.id).length;
@@ -364,6 +366,11 @@ on('DELETE', '/api/entries/:id', 'member', ({ p, me }) => {
   if (e.status !== 'todo') throw new Fail(409, 'Lässt sich nicht mehr löschen');
   if (me.role !== 'admin' && e.created_by !== me.id) throw new Fail(403, 'Das hat dir jemand anders eingetragen');
   if (aufsicht(me) && e.member_id === me.id && (L.isDuty(e) || e.created_by !== me.id)) return freigabe(me, 'DELETE', `/api/entries/${e.id}`, {}, `${me.name} streicht den eigenen Dienst „${e.title}“ (${e.period})`);
+  if (e.member_id === me.id && L.isDuty(e) && e.created_by !== me.id) { // eigenen Dienst streichen = abgeben: zählt in der Quote als nicht erledigt
+    patch('entries', e.id, { status: 'rejected', note: 'abgegeben' });
+    addLog(me, `streicht den eigenen Dienst „${e.title}“ (zählt in der Quote als nicht erledigt)`, [{ t: 'entries', id: e.id, patch: { status: 'todo', note: e.note } }]);
+    return emitEntry(e.id);
+  }
   remove('entries', e.id);
   emitDel('entries', e.id);
 });
@@ -372,6 +379,7 @@ on('DELETE', '/api/entries/:id', 'member', ({ p, me }) => {
 on('POST', '/api/redeem', 'member', ({ me }) => {
   const st = logicState(), ix = L.buildIndex(st), d = L.noon(), m = out('members', me);
   if (L.planOn(st.settings, d)) throw new Fail(400, 'Mit dem Dienstplan gibt es kein Punktekonto mehr');
+  nichtGesperrt(me, 'Punkte einlösen');
   const amount = Math.min(L.bank(ix, m, st, d), L.goalOf(st, m, d) - L.dayPoints(ix, m.id, d));
   if (amount <= 0) throw new Fail(400, 'Gerade gibt es nichts einzulösen');
   const id = randomUUID(), iso = now();
@@ -380,6 +388,7 @@ on('POST', '/api/redeem', 'member', ({ me }) => {
   return { amount };
 });
 on('POST', '/api/royal', 'member', ({ body, me }) => {
+  nichtGesperrt(me, 'Ein freier Tag');
   const st = logicState(), today = L.noon(), m = out('members', me);
   if (!isDate(body.day)) throw new Fail(400, 'Welcher Tag?');
   const d = L.fromKey(body.day);
@@ -522,8 +531,8 @@ on('POST', '/api/entries/:id/review', 'admin', ({ p, body, me }) => {
   else if (body.verdict === 'nach') {
     const note = str(body.note, 200);
     patch('entries', e.id, { review: 'nach', review_note: note || null });
-    notify(team, 'Bitte nachbessern', `${e.title}${note ? ': ' + note : ''}`);
-    addLog(me, `hat „${e.title}“ von ${who} zum Nachbessern zurückgegeben${note ? ': ' + note : ''}`, [{ t: 'entries', id: e.id, patch: before }]);
+    notify(team, 'Nur teilweise gemacht', `${e.title}${note ? ': ' + note : ''}. Zählt in deiner Quote nur halb, bis du nachbesserst (neues Foto).`);
+    addLog(me, `hat „${e.title}“ von ${who} als nur teilweise gemacht zurückgegeben (zählt halb, bis nachgebessert)${note ? ': ' + note : ''}`, [{ t: 'entries', id: e.id, patch: before }]);
   } else if (body.verdict === 'reject') {
     patch('entries', e.id, { status: 'rejected', note: 'abgelehnt' });
     const tk = row('tasks', e.task_id);
@@ -546,6 +555,7 @@ on('POST', '/api/entries/reward', 'admin', ({ body, me }) => {
     const today = L.noon(), d = isDate(body.day) ? L.fromKey(body.day) : L.noon(today, -int(body.when, 0, 6, 0));
     const diff = Math.round((d - today) / 864e5);
     if (diff < -6 || diff > 14) throw new Fail(400, 'Frei geht von 6 Tagen zurück bis 14 Tage voraus');
+    if (sperren()[m.id]) throw new Fail(403, `${m.name} ist gerade rot (Quote unter ${L.QUOTE.rot} %). Frei gibt es erst wieder ab ${L.QUOTE.frei} %. Krank melden geht.`);
     if (q.get("select id from entries where task_id = 'frei' and member_id = ? and period = ? and status = 'done'", m.id, L.dKey(d))) throw new Fail(409, `${m.name} hat an dem Tag schon frei`);
     // Freie Tage gelten erst, wenn alle Admins zugestimmt haben
     return vorschlagen(me, { art: 'frei', member_id: m.id, text: `${m.name} hat ${dayText(d)} frei${reason ? ` („${reason}“)` : ''}`, daten: { member_id: m.id, day: L.dKey(d), title: reason || 'Freier Tag' } });
@@ -648,9 +658,10 @@ on('POST', '/api/entries/:id/reassign', 'admin', ({ p, body, me }) => {
   if (m.id === e.member_id) return;
   checkBereich(m, e.task_id);
   if (aufsicht(me) && e.member_id === me.id) return freigabe(me, 'POST', `/api/entries/${e.id}/reassign`, { member_id: m.id }, `${me.name} gibt den eigenen Dienst „${e.title}“ an ${m.name} ab`);
-  patch('entries', e.id, { member_id: m.id, slot: e.task_id === 'adhoc' ? m.id : e.slot });
+  const selbst = e.member_id === me.id && L.isDuty(e); // eigenen Dienst abgeben zählt in der Quote als nicht erledigt
+  patch('entries', e.id, { member_id: m.id, slot: e.task_id === 'adhoc' ? m.id : e.slot, vorher: selbst ? e.vorher || me.id : e.vorher });
   if (m.id !== me.id) notify(m.id, 'Neuer Dienst für dich', e.title);
-  addLog(me, `hat „${e.title}“ von ${nameOf(e.member_id)} an ${m.name} gegeben`, [{ t: 'entries', id: e.id, patch: { member_id: e.member_id, slot: e.slot }, only: { status: 'todo' } }]);
+  addLog(me, `hat „${e.title}“ von ${nameOf(e.member_id)} an ${m.name} gegeben${selbst ? ' (eigener Dienst: zählt in der Quote als nicht erledigt)' : ''}`, [{ t: 'entries', id: e.id, patch: { member_id: e.member_id, slot: e.slot, vorher: e.vorher }, only: { status: 'todo' } }]);
   emitEntry(e.id);
 });
 /** Admins: den heutigen Dienstplan neu verteilen (z. B. nachdem Aufgaben geändert wurden). Angefangenes bleibt. */
