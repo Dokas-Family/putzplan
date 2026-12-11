@@ -62,6 +62,24 @@ if (!hasCol('antraege', 'vorschlag')) db.exec("alter table antraege add column v
 // Neue Regeln gelten so erst ab dem nächsten Tag und rechnen nie die Vergangenheit (und damit keine Serie) um.
 db.exec('create table if not exists tage (id text primary key, member_id text, day text, goal integer, plan integer default 0, created_at text)');
 export { markDuties };
+// Maximaler Schutz (Felix, 11.12.2026): Chats von Admins und das Protokoll lassen sich in der Datenbank selbst weder
+// löschen noch umschreiben, egal über welchen Weg (App, Claude, Rückgängig). Nur wer direkt am Server die Sperre
+// entfernt, kommt daran: Felix (oder Claude Code in seinem Auftrag).
+db.exec(`
+  create trigger if not exists admin_chat_kein_loeschen before delete on chat
+    when old.member_id in (select id from members where role = 'admin')
+    begin select raise(abort, 'Chats von Admins werden nie gelöscht'); end;
+  create trigger if not exists admin_chat_kein_aendern before update on chat
+    when old.member_id in (select id from members where role = 'admin')
+      and (new.id is not old.id or new.member_id is not old.member_id or new.role is not old.role or new.text is not old.text
+        or new.photo is not old.photo or new.created_at is not old.created_at or new.actions is not old.actions)
+    begin select raise(abort, 'Chats von Admins werden nie geändert'); end;
+  create trigger if not exists log_kein_loeschen before delete on log
+    begin select raise(abort, 'Das Protokoll wird nie gelöscht'); end;
+  create trigger if not exists log_kein_aendern before update on log
+    when new.id is not old.id or new.at is not old.at or new.member_id is not old.member_id or new.text is not old.text or new.undo is not old.undo
+    begin select raise(abort, 'Das Protokoll wird nie geändert'); end;
+`);
 
 const COLS = {
   members: ['id', 'name', 'emoji', 'role', 'w_weekday', 'w_weekend', 'waschtag', 'active', 'pin_hash', 'sort', 'rain', 'titel', 'away_from', 'away_to', 'pin_help', 'ziel_min'],

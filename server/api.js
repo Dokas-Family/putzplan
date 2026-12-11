@@ -1,7 +1,7 @@
 // Alle Anfragen der App. Jede Regel (wer darf was, wie viele Punkte) wird hier geprüft, nicht im Handy.
 import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { q, row, out, insert, patch, save, remove, settings, getMeta, setMeta, inviteCode, newCode, savePhoto, delPhoto, delVideo, logicState, since40, lastBackup, tageMap, PFLICHT_AB } from './db.js';
-import { on, Fail, now, emit, emitDel, emitAll, emitSettings, emitSay, restoreRow, hashPin, checkPin, pinGuard, startSession, endSession, openStream, dropStreams, STREAM, VERSION } from './core.js';
+import { on, Fail, now, logCtx, emit, emitDel, emitAll, emitSettings, emitSay, restoreRow, hashPin, checkPin, pinGuard, startSession, endSession, openStream, dropStreams, STREAM, VERSION } from './core.js';
 import { notify, publicKey } from './push.js';
 import { ensurePlan, initPlan, takeBack, freeUp, tell, fixDays } from './plan.js';
 import { soon, reviewNow, reviewerReady, heard, fotoJetzt, fotoKommentar } from './reviewer.js';
@@ -24,7 +24,7 @@ const admins = () => q.all("select id from members where role = 'admin' and acti
 const emitEntry = id => emit('entries', row('entries', id));
 const dayText = d => `${L.DAYS[L.isoDay(d)]}, ${d.getDate()}.${d.getMonth() + 1}.`;
 function addLog(me, text, undo) {
-  const r = q.run('insert into log (at, member_id, text, undo) values (?, ?, ?, ?)', now(), me.id, text, undo ? JSON.stringify(undo) : null);
+  const r = q.run('insert into log (at, member_id, text, undo) values (?, ?, ?, ?)', now(), me.id, text + logCtx.suffix, undo ? JSON.stringify(undo) : null);
   emit('log', row('log', Number(r.lastInsertRowid)), { adminOnly: true });
 }
 const picker = () => q.all('select id, name, emoji, pin_hash from members where active = 1 order by sort, name').map(m => ({ id: m.id, name: m.name, emoji: m.emoji, has_pin: !!m.pin_hash }));
@@ -445,6 +445,12 @@ on('POST', '/api/me', 'member', ({ body, me }) => {
 });
 
 // ---------- Vorschläge und Aufgaben-Verwaltung ----------
+/** Was sich an einer Aufgabe geändert hat, lesbar fürs Protokoll. */
+const TASK_TEXT = { title: 'Name', room: 'Bereich', freq: 'Häufigkeit', day: 'Tag', minutes: 'Minuten', points: 'Punkte', leicht: 'auch für Kinder', per_person: 'für jeden', active: 'an', pflicht: 'Dienst' };
+const tWert = (k, v) => (k === 'freq' ? L.FREQ[v] || v : ['leicht', 'per_person', 'active', 'pflicht'].includes(k) ? (v ? 'ja' : 'nein') : v ?? '-');
+function taskDiff(old, f) {
+  return Object.keys(TASK_TEXT).filter(k => norm(old[k]) !== norm(f[k])).map(k => `${TASK_TEXT[k]} ${tWert(k, old[k])} → ${tWert(k, f[k])}`).join(', ');
+}
 const taskFields = (b, old) => {
   const f = {
     title: str(b.title, 120), room: str(b.room, 40) || 'Extra', freq: L.FREQ[b.freq] ? b.freq : 'daily', day: b.freq === 'tage' ? int(b.day, 1, 127, 9) : int(b.day, 0, 28, 0),
@@ -465,7 +471,8 @@ on('PUT', '/api/tasks/:id', 'member', ({ p, body, me }) => {
   } else {
     save('tasks', { id: p.id, ...f, proposed_by: old?.proposed_by && !f.active ? old.proposed_by : null });
     if (old && f.active && !old.active) einmalNeu({ ...f, id: p.id });
-    addLog(me, `hat die Aufgabe „${f.title}“ ${old ? 'geändert' : 'angelegt'}`);
+    const was = old ? taskDiff(old, f) : `${f.room}, ${L.FREQ[f.freq]}, ${f.minutes} Min, ${f.points} P, ${f.pflicht ? 'Dienst' : 'Extra'}${f.leicht ? ', auch für Kinder' : ''}`;
+    addLog(me, `hat die Aufgabe „${f.title}“ ${old ? 'geändert' : 'angelegt'}${was ? `: ${was}` : ''}`);
   }
   emit('tasks', row('tasks', p.id));
 });
@@ -598,7 +605,7 @@ on('POST', '/api/gesund', 'member', ({ body, me }) => {
 on('PUT', '/api/claude-infos', 'admin', ({ body, me }) => {
   const text = String(body.text ?? '').trim().slice(0, 3000);
   setMeta('claude_infos', text);
-  addLog(me, 'hat geändert, was Claude über die Familie weiß');
+  addLog(me, `hat geändert, was Claude über die Familie weiß. Neu: „${text.slice(0, 600)}${text.length > 600 ? ' …' : ''}“`);
   return { claude_infos: text };
 });
 /** Admins: Claude sich einen Eintrag (nochmal) ansehen lassen. Das Ergebnis kommt über den Live-Kanal. */
@@ -685,9 +692,10 @@ on('PUT', '/api/members/:id', 'admin', ({ p, body, me }) => {
   const ch = {}, rest = { ...f };
   for (const k of Object.keys(PERSON_REGEL)) { delete rest[k]; if (norm(old[k]) !== norm(f[k])) ch[k] = f[k]; }
   if (old.role === 'admin' && lastAdmin(p.id, { role: ch.role ?? old.role, active: ch.active ?? old.active })) throw new Fail(400, 'Mindestens eine Person muss Admin bleiben');
-  if (['name', 'emoji', 'waschtag', 'titel'].some(k => norm(old[k]) !== norm(rest[k]))) {
+  const FREI = { name: 'Name', emoji: 'Emoji', waschtag: 'Waschtag', titel: 'Titel' }, anders = Object.keys(FREI).filter(k => norm(old[k]) !== norm(rest[k]));
+  if (anders.length) {
     patch('members', p.id, rest);
-    addLog(me, `hat die Einstellungen von ${f.name} geändert`);
+    addLog(me, `hat bei ${old.name} geändert: ${anders.map(k => `${FREI[k]} ${old[k] ?? '-'} → ${rest[k] ?? '-'}`).join(', ')}`);
     emit('members', row('members', p.id));
   }
   if (Object.keys(ch).length) return vorschlagen(me, { art: 'person', member_id: p.id, text: `${f.name}: ${personText(old, ch)}`, daten: { id: p.id, set: ch } });
@@ -706,6 +714,7 @@ wennAngenommen('person', ({ id, set }, wer) => {
 on('DELETE', '/api/members/:id', 'admin', ({ p, me }) => {
   const m = member(p.id);
   if (m.id === me.id) throw new Fail(400, 'Dich selbst kannst du nicht entfernen');
+  if (m.role === 'admin') throw new Fail(400, 'Admins lassen sich nicht entfernen. Erst die Admin-Rechte per Abstimmung aller Admins abgeben.');
   q.run('update sessions set member_id = null where member_id = ?', m.id);
   q.run('delete from push_subs where member_id = ?', m.id);
   remove('members', m.id);

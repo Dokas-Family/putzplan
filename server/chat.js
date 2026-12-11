@@ -10,7 +10,7 @@ import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { DatabaseSync, constants as SQ } from 'node:sqlite';
 import { db, DATA, q, row, out, insert, patch, getMeta, setMeta, settings, logicState, tageMap, savePhoto, photoFile, delPhoto } from './db.js';
-import { on, match, Fail, now, emit, emitTo, emitRaw, emitRow, logError } from './core.js';
+import { on, match, Fail, now, logCtx, emit, emitTo, emitRaw, emitRow, logError } from './core.js';
 import { notify } from './push.js';
 import { freeUp } from './plan.js';
 import { vorschlagen, abstimmen, standText, antwortText } from './abstimmung.js';
@@ -60,28 +60,27 @@ function person(v) {
   return m;
 }
 /**
- * Eine Anfrage der App ausführen, mit denselben Regeln wie in der App. "as" handelt; handelt Claude im Chat mit
- * jemand anderem, steht im Protokoll dazu, in wessen Chat das war.
+ * Eine Anfrage der App ausführen, mit denselben Regeln wie in der App. "as" handelt. Im Protokoll steht über
+ * logCtx dazu, in wessen Chat und auf welche Nachricht hin das passiert ist (siehe runTool).
  */
-function call(as, method, path, body = {}, writer = as) {
+function call(as, method, path, body = {}) {
   const r = match(method, path);
   if (!r) throw new Error('Unbekannte Adresse ' + path);
   if (r.level === 'admin' && as.role !== 'admin') throw new Fail(403, 'Das dürfen nur Admins');
-  const before = q.get('select coalesce(max(id), 0) as m from log').m;
-  const res = r.fn({ p: r.p, body, me: as, url: new URL('http://x' + path), req: null, res: null, sess: null }) || {};
-  if (as.id === CLAUDE.id && writer.id !== CLAUDE.id) {
-    for (const l of q.all('select id from log where id > ? and member_id = ?', before, CLAUDE.id)) {
-      q.run('update log set text = text || ? where id = ?', ` (im Chat mit ${writer.name})`, l.id);
-      emitRow('log', l.id);
-    }
-  }
-  return res;
+  return r.fn({ p: r.p, body, me: as, url: new URL('http://x' + path), req: null, res: null, sess: null }) || {};
 }
 function claudeLog(text, undo) {
-  const r = q.run('insert into log (at, member_id, text, undo) values (?, ?, ?, ?)', now(), L.SYSTEM.id, text, undo ? JSON.stringify(undo) : null);
+  const r = q.run('insert into log (at, member_id, text, undo) values (?, ?, ?, ?)', now(), L.SYSTEM.id, text + logCtx.suffix, undo ? JSON.stringify(undo) : null);
   emit('log', row('log', Number(r.lastInsertRowid)), { adminOnly: true });
 }
-const chatWith = me => (me.id === CLAUDE.id ? '' : ` (im Chat mit ${me.name})`);
+const chatWith = () => ''; // steht jetzt über logCtx in jeder Zeile
+/** Fürs Protokoll: in wessen Chat und mit welcher Nachricht jemand Claude zu einer Änderung gebracht hat. */
+function anlass(me) {
+  if (!me || me.id === CLAUDE.id) return '';
+  const m = q.get("select text, photo from chat where member_id = ? and role = 'user' order by created_at desc limit 1", me.id);
+  const t = String(m?.text || '').replace(/\s+/g, ' ').trim();
+  return ` · über Claude im Chat mit ${me.name}, Anlass: „${t ? (t.length > 240 ? t.slice(0, 240) + ' …' : t) : m?.photo ? '(Foto)' : '?'}“`;
+}
 
 // ---------- Wie Claude Einträge sieht ----------
 const STATUS = { todo: 'offen', started: 'läuft gerade', done: 'erledigt', missed: 'verpasst', rejected: 'abgelehnt oder entfernt' };
@@ -146,7 +145,7 @@ function lage(me) {
 // ---------- Datenbank: lesen und reparieren ----------
 const SECRET_META = ['vapid', 'code', 'v1_door'];
 const NO_READ = new Set(['sessions', 'push_subs']);
-const WRITE_ADMIN = new Set(['entries', 'reactions', 'tasks', 'members', 'tage', 'antraege', 'chat', 'log']);
+const WRITE_ADMIN = new Set(['entries', 'reactions', 'tasks', 'members', 'tage', 'antraege', 'chat']); // nie ins Protokoll
 const WRITE_OTHERS = new Set(['entries', 'reactions', 'tage']);
 const READ_OK = new Set([SQ.SQLITE_SELECT, SQ.SQLITE_FUNCTION, SQ.SQLITE_RECURSIVE]);
 /** Lesen: alles außer Sitzungen, Push-Anmeldungen, PIN-Hashes und Schlüsseln; fremde Chats nur im Chat mit Admins. */
@@ -196,8 +195,32 @@ function brauchtAbstimmung(c) {
 }
 /** Chats von Admins löscht und ändert niemand in der App, auch Claude nicht (Felix, 11.12.2026). Nur Felix direkt am Server. */
 const adminChatRow = c => { const ids = new Set(q.all("select id from members where role = 'admin'").map(r => r.id)); return c.t === 'chat' && [c.old?.member_id, row('chat', c.id)?.member_id].some(id => ids.has(id)); };
+/** Eine geänderte Zeile lesbar fürs Protokoll: um welchen Eintrag es geht und welche Werte sich wie geändert haben. */
+const SKIP = new Set(['id', 'pin_hash', 'ai', 'before_photo', 'after_photo', 'before_video', 'after_video', 'photo', 'photo_weg']);
+const kurz = v => { const t = v == null ? '-' : String(v).replace(/\s+/g, ' '); return t.length > 80 ? t.slice(0, 80) + ' …' : t; };
+function zeileText(t, r) {
+  if (!r) return t;
+  if (t === 'members') return r.name;
+  if (t === 'tasks') return `Aufgabe „${r.title}“`;
+  if (t === 'entries') return `„${r.title}“ von ${nameOf(r.member_id)} (${r.period})`;
+  if (t === 'tage') { const [id, day] = String(r.id).split('|'); return `Tagesregel ${nameOf(id)} ${day}`; }
+  if (t === 'reactions') return `${r.text ? 'Kommentar' : 'Reaktion'} von ${nameOf(r.member_id)}`;
+  if (t === 'antraege') return `Antrag „${kurz(r.reason)}“`;
+  if (t === 'chat') return `Chat-Nachricht von ${r.role === 'claude' ? 'Claude' : nameOf(r.member_id)}`;
+  return `${t} ${r.id}`;
+}
+function diffText(diff) {
+  const lines = diff.slice(0, 25).map(c => {
+    const neu = row(c.t, c.id);
+    if (c.kind === 'neu') return `neu: ${zeileText(c.t, neu)}`;
+    if (c.kind === 'gelöscht') return `entfernt: ${zeileText(c.t, c.old)}${c.t === 'chat' || c.t === 'reactions' ? ` („${kurz(c.old.text)}“)` : ''}`;
+    const was = Object.keys(neu).filter(k => !SKIP.has(k) && String(neu[k] ?? '') !== String(c.old[k] ?? '')).map(k => `${k} ${kurz(c.old[k])} → ${kurz(neu[k])}`);
+    return `${zeileText(c.t, neu)}: ${was.join(', ') || 'nur Fotos/Interna'}`;
+  });
+  return lines.join('; ') + (diff.length > 25 ? `; und ${diff.length - 25} weitere Zeilen` : '');
+}
 function sqlTool(me, a, turn) {
-  const sql = String(a.sql || '').trim().replace(/;\s*$/, ''), zweck = str(a.zweck, 160) || 'ohne Angabe';
+  const sql = String(a.sql || '').trim().replace(/;\s*$/, ''), zweck = str(a.zweck, 160) || 'ohne Angabe', grund = str(a.grund, 400);
   if (!sql) throw new Fail(400, 'Kein SQL');
   if (sql.replace(/'(?:[^']|'')*'/g, '').includes(';')) throw new Fail(400, 'Bitte nur eine Anweisung pro Aufruf');
   // Erst als reine Abfrage versuchen: die Lese-Verbindung lässt nichts anderes zu. Die Prüfung bleibt auch beim
@@ -215,6 +238,7 @@ function sqlTool(me, a, turn) {
     return `${rows.length} Zeilen${rows.length > SQL_ROWS ? `, gezeigt die ersten ${SQL_ROWS}` : ''}:\n${text}`;
   }
   if (!/\b(insert|update|delete|replace)\b/i.test(sql)) throw new Fail(400, `Geht nicht: ${readErr?.message || 'unbekannter Fehler'}`);
+  if (grund.length < 8) throw new Fail(400, 'Zum Schreiben fehlt der Grund: Wer wollte es und warum? Das steht im Protokoll.');
   // Schreiben: auf der Hauptverbindung, nur in erlaubte Tabellen, mit Rückweg über das Protokoll.
   // Die Prüfung ist beim Vorbereiten und beim Ausführen an, dazwischen (Sicherungskopie, Punkte zählen) aus.
   const allowed = isAdmin(me) ? WRITE_ADMIN : WRITE_OTHERS, touched = new Set();
@@ -254,7 +278,7 @@ function sqlTool(me, a, turn) {
   const count = {};
   for (const c of diff) count[`${c.t} ${c.kind}`] = (count[`${c.t} ${c.kind}`] || 0) + 1;
   const summary = Object.entries(count).map(([k, n]) => `${n}× ${k}`).join(', ');
-  claudeLog(`hat direkt in der Datenbank geändert: ${zweck} (${summary})${chatWith(me)}`, diff.map(c => (c.kind === 'neu' ? { t: c.t, id: c.id, del: true } : { t: c.t, id: c.id, restore: c.old })));
+  claudeLog(`hat direkt in der Datenbank geändert: ${zweck}. Grund: ${grund}. Genau: ${diffText(diff)} (${summary})`, diff.map(c => (c.kind === 'neu' ? { t: c.t, id: c.id, del: true } : { t: c.t, id: c.id, restore: c.old })));
   for (const c of diff) emitRow(c.t, c.id, c.old);
   turn.actions.push({ icon: 'database', text: zweck });
   return `Ausgeführt: ${summary}. Steht im Protokoll und lässt sich dort zurücknehmen.`;
@@ -313,6 +337,7 @@ ${SCHEMA}
 einstellungen(key, value) nur lesen, value ist JSON (z. B. key 'settings' mit den Regeln, 'plan_start').
 Hinweise: Zeiten (created_at, before_at, after_at, at) sind ISO in UTC, Deutschland ist UTC+1. status: todo, started, done, missed, rejected (rejected heißt auch: entfernt, so lässt sich alles zurückholen; lieber das als DELETE). task_id: Kennung der Aufgabe oder adhoc, bonus, warn, frei, redeem. period: JJJJ-MM-TT bei täglichen Aufgaben und bei frei (der freie Tag), JJJJ-Www bei wöchentlichen, JJJJ-MM bei monatlichen. helpers und pending: JSON-Liste von Personen-Kennungen. Punkte zählen für den Tag von after_at. Ein Dienst ist ein Eintrag mit created_by 'plan', note 'koch', fuer oder von jemand anderem eingetragen. tage: festgeschriebene Regeln je Person und Tag (id 'Personenkennung|JJJJ-MM-TT', goal = Tagesziel in Punkten, 0 heißt frei; plan = 1, wenn an dem Tag der Dienstplan galt). Die Serie rechnet jeden Tag nach seiner Zeile in tage. Fotospalten nicht ändern.`, {
     sql: S('Eine SQL-Anweisung'), zweck: S('Wofür, in ein paar Worten (steht im Protokoll und im Chat), z. B. „Doppelten Eintrag von Alex entfernt“'),
+    grund: S('Beim Schreiben Pflicht: Warum, wer hat es gewünscht und auf welcher Grundlage (z. B. „Alex hat den Dienst doppelt, Mia hat darauf hingewiesen, im Protokoll seit 7:12 Uhr zweimal angelegt“). Steht im Protokoll.'),
   }, ['sql', 'zweck']),
   T('quellcode', 'Den Quellcode der App lesen (nur lesen), um zu verstehen, wie etwas genau funktioniert oder warum etwas passiert ist. Ohne Angaben: Liste aller Dateien. Mit suche: Fundstellen im ganzen Code. Mit pfad: die Datei mit Zeilennummern (höchstens 800 Zeilen pro Aufruf, mit von/bis weiterlesen). Wichtig: shared/logic.js (Punkte, Serie, Tagesziel), server/api.js (alle Aktionen), server/plan.js (Dienstplan), server/chat.js (du selbst).', {
     pfad: S('Datei, z. B. shared/logic.js'), suche: S('Text, der im Code vorkommen soll'), von: N('Ab Zeile'), bis: N('Bis Zeile'),
@@ -434,7 +459,7 @@ function bonus(me, a, turn) {
   insert('entries', { id, task_id: 'bonus', title: grund, member_id: m.id, period: L.dKey(new Date()), slot: id, status: 'done', points: pts, note: 'beweis ' + proof, after_at: iso, created_at: iso, created_by: L.SYSTEM.id, helpers: [] });
   emit('entries', row('entries', id));
   notify(m.id, 'Bonus von Claude ✨', `+${pts} Punkte: ${grund}`);
-  claudeLog(`hat ${m.name} belohnt: +${pts} P „${grund}“ (im Chat mit ${me.name}, Beweis: ${proof.startsWith('foto') ? 'Foto im Chat' : 'Eintrag mit Fotos'})`, [{ t: 'entries', id, patch: { status: 'rejected' } }]);
+  claudeLog(`hat ${m.name} belohnt: +${pts} P „${grund}“ (Beweis: ${proof.startsWith('foto') ? 'Foto im Chat' : 'Eintrag mit Fotos'})`, [{ t: 'entries', id, patch: { status: 'rejected' } }]);
   turn.actions.push({ icon: 'star', text: `+${pts} Bonus für ${m.name}` });
   return `Erledigt: ${m.name} hat +${pts} Punkte „${grund}“ bekommen.`;
 }
@@ -555,7 +580,14 @@ function restorePhotos(me, a, turn) {
   return `Erledigt, ${pick.length === 1 ? 'das Foto ist' : `${pick.length} Fotos sind`} wieder im Chat.`;
 }
 
+/** Jede Änderung, die ein Werkzeug auslöst, steht mit Chat und Anlass im Protokoll (Felix: Protokoll genau und begründet). */
 async function runTool(me, name, a, turn) {
+  if (name === 'eintrag_ansehen') return runToolNow(me, name, a, turn); // wartet auf Videobilder und ändert nichts
+  // Alle anderen Werkzeuge laufen ohne Pause durch, der Zusatz gilt also nur für ihre eigenen Protokollzeilen
+  logCtx.suffix = anlass(me);
+  try { return runToolNow(me, name, a, turn); } finally { logCtx.suffix = ''; }
+}
+async function runToolNow(me, name, a, turn) {
   const as = actor(me);
   switch (name) {
     case 'eintraege_suchen': return search(me, a);
@@ -796,7 +828,7 @@ async function reply(memberId) {
     try {
       if (/^!bonus/.test(last)) text = bonus(me, { person: me.id, punkte: 1, grund: 'Probe-Bonus', beweis: 'chatfoto' }, turn);
       else if (/^!antrag/.test(last)) text = antrag(me, { art: 'bonus', person: me.id, punkte: 4, grund: 'Probe-Antrag' }, turn);
-      else if (/^!sql /.test(last)) text = String(sqlTool(me, { sql: last.slice(5), zweck: 'Probe' }, turn));
+      else if (/^!sql /.test(last)) { logCtx.suffix = anlass(me); try { text = String(sqlTool(me, { sql: last.slice(5), zweck: 'Probe', grund: 'Probe im Test' }, turn)); } finally { logCtx.suffix = ''; } }
       else if (/^!melden/.test(last)) text = melden(me, { person: me.id, was: 'Probe-Meldung' }, turn);
       else if (/^!code/.test(last)) text = sourceTool({ pfad: last.slice(5).trim() || undefined });
       else if (/^!fotoweg/.test(last)) text = dropPhotos(me, {}, turn);

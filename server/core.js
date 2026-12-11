@@ -22,6 +22,8 @@ export class Fail extends Error { constructor(status, msg) { super(msg); this.st
 /** Stand des Codes, der gerade läuft (kurze Git-Kennung, beim Bauen gesetzt). */
 export const VERSION = process.env.APP_VERSION || 'dev';
 export const now = () => new Date().toISOString();
+/** Zusatz für jede Protokollzeile, solange Claude im Chat etwas ausführt (in wessen Chat, auf welche Nachricht hin). */
+export const logCtx = { suffix: '' };
 const sha = s => createHash('sha256').update(s).digest('hex');
 
 // ---------- Router ----------

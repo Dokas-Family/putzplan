@@ -4,7 +4,7 @@
 // Claude zählt nicht als Admin: Nur echte Personen mit der Rolle Admin stimmen ab.
 import { randomUUID } from 'node:crypto';
 import { q, row, out, insert, patch } from './db.js';
-import { Fail, now, emit, emitTo } from './core.js';
+import { Fail, now, logCtx, emit, emitTo } from './core.js';
 import { notify } from './push.js';
 
 /** Was beim Annehmen passiert, je Art (regeln, person, krank, frei). Trägt api.js ein. */
@@ -28,7 +28,7 @@ export const standText = a => {
 };
 
 function log(me, text) {
-  const r = q.run('insert into log (at, member_id, text) values (?, ?, ?)', now(), me.id, text);
+  const r = q.run('insert into log (at, member_id, text) values (?, ?, ?)', now(), me.id, text + logCtx.suffix);
   emit('log', row('log', Number(r.lastInsertRowid)), { adminOnly: true });
 }
 const emitA = a => {

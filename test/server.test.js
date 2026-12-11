@@ -627,7 +627,14 @@ test('Claude mit vollen Rechten: Datenbank lesen und reparieren, Schutz gegen Mo
   r = await admin.post('/api/chat', { text: `!sql delete from chat where id = '${hi.id}'` });
   assert.match(said(r), /nie gelöscht/);
   r = await admin.post('/api/chat', { text: `!sql update chat set text = 'anders' where id = '${hi.id}'` });
-  assert.match(said(r), /nie gelöscht/);
+  assert.match(said(r), /nie (gelöscht|geändert)/);
+  assert.throws(() => db.prepare('delete from chat where id = ?').run(hi.id), /nie gelöscht/, 'auch direkt in der Datenbank gesperrt');
+  // Das Protokoll: nie löschen, nie umschreiben, und jede Änderung über Claude nennt Chat und Anlass
+  r = await admin.post('/api/chat', { text: '!sql delete from log' });
+  assert.match(said(r), /Geht nicht/);
+  assert.throws(() => db.prepare('delete from log').run(), /nie gelöscht/);
+  assert.throws(() => db.prepare("update log set text = 'gefälscht'").run(), /nie geändert/);
+  assert.ok(db.prepare("select text from log where text like '%Anlass: „!sql delete from chat%' and text like '%Genau: entfernt: Chat-Nachricht%'").get(), 'Protokoll mit Anlass und Einzelheiten');
   assert.ok((await admin.get('/api/chat')).messages.some(x => x.id === hi.id && x.text === 'Bitte löschen'));
   r = await admin.post('/api/chat', { text: '!fotoweg' });
   assert.match(said(r), /bleiben vollständig/);
@@ -784,4 +791,5 @@ test('Abstimmung: Regeln, Pensum, frei und krank gelten erst, wenn alle Admins z
   assert.equal((await admin.get('/api/state')).members.find(m => m.id === LILY).w_weekday, 2);
   r = await admin.post('/api/chat', { text: `!sql update antraege set status = 'angenommen' where kind = 'abstimmung'` });
   assert.match(said(r), /Abstimmung|abstimm/i);
+  assert.equal((await admin.del('/api/members/' + MIA)).status, 400, 'Admins lassen sich nicht einfach entfernen');
 });
