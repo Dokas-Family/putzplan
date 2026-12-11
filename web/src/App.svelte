@@ -136,6 +136,8 @@
 {/if}
 
 {#each ui.sheets as s (s.id)}
+  <!-- Stürzt ein Fenster ab, schließt es mit Meldung, statt die ganze App lahmzulegen -->
+  <svelte:boundary onerror={err => { console.error(err); window.reportError?.(err); s.close(); toast('Da ist etwas schiefgegangen. Bitte nochmal versuchen.', 5000); }}>
   {#if s.full}
     <s.comp {...s.props} close={s.close} />
   {:else}
@@ -144,6 +146,7 @@
       <div class="sheet" class:big={s.props.big} transition:fly={{ y: 40, duration: 180 }}><s.comp {...s.props} close={s.close} /></div>
     </div>
   {/if}
+  </svelte:boundary>
 {/each}
 {#if G.me && G.hinweise.length}
   {@const h = G.hinweise[0]}

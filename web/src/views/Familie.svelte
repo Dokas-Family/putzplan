@@ -59,9 +59,11 @@
 
   // ---------- Woche ----------
 
-  let seg = $state('heute');
+  // Standard: die letzten 7 Tage (Felix, 11.12.2026), umschaltbar auf heute und 30 Tage
+  let seg = $state('woche');
+  const qOf = p => (seg === 'monat' ? p.q30 : p.q7), gOf = p => (seg === 'monat' ? p.gold30 : p.gold7);
   // Reihenfolge: heute wer am wenigsten geschafft hat oben (Admins sehen sofort, wo es hängt), in der Woche nach Dienste-Quote und Gold
-  const liste = $derived([...G.active].sort((a, b) => seg === 'heute' ? (c.per[a.id].ring ?? 2) - (c.per[b.id].ring ?? 2) || c.per[b.id].goldH - c.per[a.id].goldH : ((c.per[b.id].q7?.pct ?? -1) - (c.per[a.id].q7?.pct ?? -1)) || c.per[b.id].gold7 - c.per[a.id].gold7));
+  const liste = $derived([...G.active].sort((a, b) => seg === 'heute' ? (c.per[a.id].ring ?? 2) - (c.per[b.id].ring ?? 2) || c.per[b.id].goldH - c.per[a.id].goldH : ((qOf(c.per[b.id])?.pct ?? -1) - (qOf(c.per[a.id])?.pct ?? -1)) || gOf(c.per[b.id]) - gOf(c.per[a.id])));
   const week = $derived(Array.from({ length: 7 }, (_, i) => L.noon(d, L.isoDay(d) - 1 - i)));
   // Tage, bevor es überhaupt Einträge gab, bleiben leer
   const since = $derived(S.entries.length ? L.dKey(new Date(S.entries.reduce((a, e) => (e.created_at < a ? e.created_at : a), S.entries[0].created_at))) : c.today);
@@ -97,11 +99,12 @@
   {/if}
 
   <div class="sec-h">
-    <h2>{seg === 'heute' ? 'Heute' : 'Letzte 7 Tage'}</h2>
+    <h2>{seg === 'heute' ? 'Heute' : seg === 'monat' ? 'Letzte 30 Tage' : 'Letzte 7 Tage'}</h2>
     <span class="cnt grow">{seg === 'heute' ? (plan && totalDuties ? `${doneDuties} von ${totalDuties} Diensten` : '') : ''}</span>
     <div class="seg mini grow-0">
       <button class:on={seg === 'heute'} onclick={() => (seg = 'heute')}>Heute</button>
       <button class:on={seg === 'woche'} onclick={() => (seg = 'woche')}>7 Tage</button>
+      <button class:on={seg === 'monat'} onclick={() => (seg = 'monat')}>30 Tage</button>
     </div>
   </div>
   <section class="card list ppl">
@@ -113,15 +116,15 @@
         {#if seg === 'heute'}
           <Rings white={p.ring} gold={p.ring == null || p.ring >= 1 ? p.goldH : 0} size={46} label={m.emoji} emoji />
         {:else}
-          <Rings white={p.q7?.pct == null ? null : p.q7.pct / 100} gold={p.gold7} size={46} label={m.emoji} emoji bad={!!S.sperren[m.id]} />
+          <Rings white={qOf(p)?.pct == null ? null : qOf(p).pct / 100} gold={gOf(p)} size={46} label={m.emoji} emoji bad={!!S.sperren[m.id]} />
         {/if}
         <span class="grow">
           <b>{m.name}{#if royals.some(r => r.m.id === m.id)}{' '}<Icon name="crown" size={13} />{/if}{#if S.sperren[m.id]}{' '}<Icon name="lock" size={13} />{/if}{#if G.strafenAktiv.some(x => x.member_id === m.id)}{' '}<Icon name="shield-alert" size={13} />{/if}{#if G.admin && !S.push[m.id]}{' '}<span title="Keine Benachrichtigungen auf dem Handy"><Icon name="bell-off" size={13} /></span>{/if}</b>
           {#if seg === 'heute'}
             <small class="st c-{col}">{text}{p.goldH > 0 ? ` · Gold ${Math.round(100 * p.goldH)} %` : ''}</small>
           {:else}
-            <small>{p.q7?.pct != null ? `Dienste ${p.q7.pct} %` : 'kaum Dienste'}{p.gold7 > 0 ? ` · Gold ${Math.round(100 * p.gold7)} %` : ''}{p.q7?.verpasst ? ` · ${p.q7.verpasst} verpasst` : ''}</small>
-            <span class="wk">{#each week as x (x.getTime())}{@const s = L.dayState(c.st, c.ix, m, x, d, since)}<i class="d {s}" title={L.DAYS_SHORT[L.isoDay(x)]}></i>{/each}</span>
+            <small>{qOf(p)?.pct != null ? `Dienste ${qOf(p).pct} %` : 'kaum Dienste'}{gOf(p) > 0 ? ` · Gold ${Math.round(100 * gOf(p))} %` : ''}{qOf(p)?.verpasst ? ` · ${qOf(p).verpasst} verpasst` : ''}</small>
+            {#if seg === 'woche'}<span class="wk">{#each week as x (x.getTime())}{@const s = L.dayState(c.st, c.ix, m, x, d, since)}<i class="d {s}" title={L.DAYS_SHORT[L.isoDay(x)]}></i>{/each}</span>{/if}
           {/if}
         </span>
         <Icon name="chevron-right" size={16} />
@@ -129,7 +132,7 @@
     {/each}
     <div class="legend">
       <span><i class="lg-w"></i>Dienste</span><span><i class="lg-g"></i>Anteil an den Extras</span>{#if G.admin && G.active.some(m => !S.push[m.id])}<span><Icon name="bell-off" size={12} />ohne Benachrichtigung</span>{/if}
-      {#if seg === 'woche'}<button class="link" onclick={() => open(Woche)}>Woche im Detail</button>{/if}
+      {#if seg !== 'heute'}<button class="link" onclick={() => open(Woche)}>Im Detail</button>{/if}
     </div>
   </section>
 

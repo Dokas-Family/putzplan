@@ -6,15 +6,16 @@
   import { G } from '../lib/store.svelte.js';
   import { toast } from '../lib/ui.svelte.js';
   let { label, kind = 'before', noVideo = false, minSek = 0, close } = $props();
+  // Muss vor 'mode' stehen: sonst stürzt die Kamera beim Öffnen ab (11.12.2026, Video-Pflicht ging deshalb nicht)
+  const TYPES = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  const videoType = () => (typeof MediaRecorder === 'undefined' ? null : TYPES.find(t => MediaRecorder.isTypeSupported(t)) || null);
   let video = $state(), stream = $state.raw(null), error = $state(''), shot = $state.raw(null);
   // svelte-ignore state_referenced_locally
-  let mode = $state(minSek && videoType() ? 'video' : 'foto'), rec = $state.raw(null), secs = $state(0), torch = $state(false), torchOk = $state(false);
+  let mode = $state(kind !== 'beweis' && !noVideo && videoType() ? 'video' : 'foto'), rec = $state.raw(null), secs = $state(0), torch = $state(false), torchOk = $state(false);
   let facing = 'environment', fakeTimer;
   // svelte-ignore state_referenced_locally
   const dev = import.meta.env.DEV, MAX = minSek ? minSek + 30 : 15;
   const two = n => String(n).padStart(2, '0');
-  const TYPES = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
-  const videoType = () => (typeof MediaRecorder === 'undefined' ? null : TYPES.find(t => MediaRecorder.isTypeSupported(t)) || null);
   // svelte-ignore state_referenced_locally
   const canVideo = !!videoType() && kind !== 'beweis' && (!noVideo || !!minSek); // Nachweis für Claude und Foto-Aufgabe: nur Foto
   const TAG = { before: 'VORHER', after: 'NACHHER', beweis: 'NACHWEIS' };
@@ -67,6 +68,7 @@
     const type = videoType(), chunks = [];
     const r = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 1_500_000 });
     r.ondataavailable = e => e.data.size && chunks.push(e.data);
+    r.onerror = () => { clearInterval(rec?.t); rec = null; toast('Die Aufnahme ist abgebrochen. Bitte nochmal aufnehmen.', 5000); };
     r.onstop = () => {
       const blob = new Blob(chunks, { type: type.split(';')[0] });
       if (!blob.size) return toast('Das Video ist leer geblieben. Nochmal versuchen?');
@@ -78,7 +80,8 @@
     r.start(500);
   }
   function finishRec() {
-    if (!rec || rec.r.state !== 'recording') return;
+    if (!rec) return;
+    if (rec.r.state !== 'recording') { clearInterval(rec.t); rec = null; return toast('Die Aufnahme ist abgebrochen. Bitte nochmal aufnehmen.', 5000); }
     if (minSek && secs < minSek && secs < MAX) return toast(`Noch ${minSek - secs} Sekunden. Zeig das Ergebnis genau: Türen und Deckel auf, alles drin.`);
     clearInterval(rec.t);
     rec.frame = still(video, video.videoWidth, video.videoHeight); // letztes Bild wird das Foto
@@ -119,10 +122,12 @@
       {#if rec}<div class="recbar"><i></i>{two(Math.floor(secs / 60))}:{two(secs % 60)} {minSek && secs < minSek ? `· noch ${minSek - secs} s` : `/ ${two(Math.floor(MAX / 60))}:${two(MAX % 60)}`}</div>{/if}
     {/if}
   </div>
-  {#if minSek && !shot && !error && !rec}
-    <p class="vhint">Nachher als Video, mindestens {minSek} Sekunden. Zeig das Ergebnis genau: Türen und Deckel auf, alles, was erledigt ist.</p>
+  {#if minSek && !shot && !error && !rec && mode === 'video'}
+    <p class="vhint">{kind === 'after' ? `Video, mindestens ${minSek} Sekunden. Zeig das Ergebnis genau: Türen und Deckel auf, alles, was erledigt ist.` : `Video, mindestens ${minSek} Sekunden. Zeig kurz, wie es jetzt aussieht.`}</p>
+  {:else if kind !== 'beweis' && !noVideo && !shot && !error && !canVideo}
+    <p class="vhint">Dieses Handy kann in der App keine Videos aufnehmen, deshalb ein Foto. Bitte das Handy aktualisieren.</p>
   {/if}
-  {#if !shot && !error && canVideo && !rec && !minSek}
+  {#if false}
     <div class="modes">
       <button class:on={mode === 'foto'} onclick={() => (mode = 'foto')}><Icon name="camera" size={16} />Foto</button>
       <button class:on={mode === 'video'} onclick={() => (mode = 'video')}><Icon name="video" size={16} />Video</button>

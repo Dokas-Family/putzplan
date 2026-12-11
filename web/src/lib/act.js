@@ -8,7 +8,9 @@ import FotoVorschlag from '../sheets/FotoVorschlag.svelte';
 
 // Video-Pflicht (Felix, 11.12.2026): das Nachher ist dann ein Video von mindestens VIDEO_SEK Sekunden
 const pflicht = () => (S.settings.video_pflicht ? VIDEO_SEK : 0);
-const shoot = (label, kind) => open(Camera, { label, kind, minSek: kind === 'after' ? pflicht() : 0 }, true);
+// Nur noch Videos (Felix, 11.12.2026): Vorher mindestens 5 Sekunden, Nachher mit Video-Pflicht 30 Sekunden
+const VORHER_SEK = 5;
+const shoot = (label, kind) => open(Camera, { label, kind, minSek: kind === 'after' ? pflicht() || VORHER_SEK : VORHER_SEK }, true);
 const CHEERS = ['Mega!', 'Stark gemacht!', 'Sauber!', 'Du rockst!', 'Haken dran!'];
 const photoOnly = img => ({ photo: img.photo, thumb: img.thumb });
 
@@ -53,15 +55,19 @@ export async function finish(e) {
 /** Foto-Aufgabe: erst das Vorher-Foto, ohne vorher zu sagen, was. Den Rest erkennt Claude beim Nachher-Foto. */
 export async function fotoAufgabe() {
   if (G.extrasLocked) return toast(`Erst deine Dienste, dann Extras. Noch ${G.myOpen.length} offen.`);
-  const img = await open(Camera, { label: 'Foto-Aufgabe: erst so, wie es jetzt aussieht', kind: 'before', noVideo: true }, true);
-  if (img && (await tryDo(() => post('/foto/start', photoOnly(img))))) toast('Vorher ist drin. Jetzt loslegen! Danach unter „Meins“ auf „Weiter“ tippen.', 4500);
+  const img = await open(Camera, { label: 'Foto-Aufgabe: erst so, wie es jetzt aussieht', kind: 'before', minSek: VORHER_SEK }, true);
+  let r;
+  if (img && (await tryDo(async () => { r = await post('/foto/start', photoOnly(img)); }))) {
+    toast('Vorher ist drin. Jetzt loslegen! Danach auf „Weiter“ tippen.', 4500);
+    if (r?.id) await sendVideo(r.id, 'before', img.video);
+  }
 }
 /** Foto-Aufgabe weiter: Nachher-Foto (falls noch keins da ist oder nochmal), dann Claudes Vorschlag speichern. */
 export async function fotoWeiter(e, neu = false) {
   if (neu || !e.after_photo || !e.ai?.vorschlag && !e.ai?.wartet) {
     const wait = (+S.settings.min_minutes || 0) * 60e3 - (Date.now() - new Date(e.before_at));
     if (wait > 0) return toast(`So schnell? Noch ${Math.ceil(wait / 60e3)} Min. Erst machen, dann Foto!`);
-    const img = await open(Camera, { label: 'Foto-Aufgabe: so sieht es jetzt aus', kind: 'after', noVideo: !pflicht(), minSek: pflicht() }, true);
+    const img = await open(Camera, { label: 'Foto-Aufgabe: so sieht es jetzt aus', kind: 'after', minSek: pflicht() || VORHER_SEK }, true);
     if (!img || !(await tryDo(() => post(`/foto/${e.id}/nachher`, photoOnly(img))))) return;
     if (img.video) await sendVideo(e.id, 'after', img.video);
   }

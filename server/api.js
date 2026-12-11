@@ -895,4 +895,13 @@ on('POST', '/api/push/sub', 'member', ({ body, me }) => {
   const id = createHash('sha256').update(sub.endpoint).digest('hex').slice(0, 32);
   q.run('insert into push_subs (id, member_id, sub, created_at) values (?, ?, ?, ?) on conflict (id) do update set member_id = excluded.member_id, sub = excluded.sub', id, me.id, JSON.stringify(sub), now());
 });
+// Fehler und Gerätedaten von den Handys (Felix, 11.12.2026: Knöpfe reagieren auf Alex' iPhone nicht). Nur ins Server-Log.
+const handyLog = new Map();
+on('POST', '/api/handy-log', 'device', ({ body, sess }) => {
+  const n = (handyLog.get(sess.id) || 0) + 1;
+  handyLog.set(sess.id, n);
+  if (n > 40) return; // pro Gerät und Serverstart nicht mehr
+  const wer = sess.member_id ? row('members', sess.member_id)?.name || '?' : 'nicht angemeldet';
+  console.error(`Handy [${wer}] ${str(body.kind, 20)}: ${str(body.msg, 400)} | ${str(body.where, 120)} | ${str(body.ua, 200)}`);
+});
 on('POST', '/api/push/test', 'member', ({ me }) => { notify(me.id, 'Putzplan', 'Benachrichtigungen funktionieren!'); });
