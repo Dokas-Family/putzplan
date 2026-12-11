@@ -8,7 +8,7 @@ import FotoVorschlag from '../sheets/FotoVorschlag.svelte';
 
 // Video-Pflicht (Felix, 11.12.2026): das Nachher ist dann ein Video von mindestens VIDEO_SEK Sekunden
 const pflicht = () => (S.settings.video_pflicht ? VIDEO_SEK : 0);
-// Nur noch Videos (Felix, 11.12.2026): Vorher mindestens 5 Sekunden, Nachher mit Video-Pflicht 30 Sekunden
+// Nur noch Videos (Felix, 11.12.2026): Vorher mindestens 5 Sekunden, Nachher mit Video-Pflicht 10 Sekunden
 const VORHER_SEK = 5;
 const shoot = (label, kind) => open(Camera, { label, kind, minSek: kind === 'after' ? pflicht() || VORHER_SEK : VORHER_SEK }, true);
 const CHEERS = ['Mega!', 'Stark gemacht!', 'Sauber!', 'Du rockst!', 'Haken dran!'];

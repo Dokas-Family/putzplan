@@ -160,7 +160,7 @@ export async function frames(name) {
   const f = videoFile(name);
   if (!f || !existsSync(f)) return [];
   const dir = mkdtempSync(join(tmpdir(), 'pp-bilder-'));
-  // gleichmäßig über das ganze Video verteilt (bei 30 Sekunden alle 5 Sekunden), damit Claude den Ablauf sieht
+  // gleichmäßig über das ganze Video verteilt (bei 30 Sekunden alle 5 Sekunden, kürzere entsprechend dichter), damit Claude den Ablauf sieht
   const fps = Math.max(0.1, Math.min(0.4, 6 / ((await dauer(name)) || 15))).toFixed(3);
   try {
     await exec('ffmpeg', ['-v', 'error', '-i', f, '-vf', "fps=" + fps + ",scale='if(gt(iw,ih),640,-2)':'if(gt(iw,ih),-2,640)'", '-frames:v', '6', '-q:v', '6', join(dir, 'b%02d.jpg')], { timeout: 30_000 });

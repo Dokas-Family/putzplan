@@ -800,7 +800,7 @@ function checkBereich(m, taskId) {
   if (t?.per_person && !L.darfBereich(settings(), m.id, t.room)) throw new Fail(400, `${m.name} bekommt keine Dienste im Bereich ${t.room} (Regel unter Verwaltung → Regeln)`);
 }
 /** Die Regeln (alles unter Verwaltung › Regeln außer den Raum-Symbolen) ändern sich nur per Abstimmung aller Admins. */
-const REGEL_TEXT = { tagesziel: 'Tagesziel', ziel_gross: 'Mindestziel Erwachsene', ziel_klein: 'Mindestziel Kinder', min_minutes: 'Mindestzeit zwischen den Fotos', koch_regel: '„Wer kocht, räumt auf“', review_first: 'Punkte erst nach dem Prüfen', erinnerung: 'Erinnerungen', dienste: 'Dienstplan', extras_sperre: 'Extras erst nach den Diensten', video_pflicht: 'Nachher als Video (30 Sekunden)', claude_aktiv: 'Claude', claude_prueft: 'Claude prüft Fotos' };
+const REGEL_TEXT = { tagesziel: 'Tagesziel', ziel_gross: 'Mindestziel Erwachsene', ziel_klein: 'Mindestziel Kinder', min_minutes: 'Mindestzeit zwischen den Fotos', koch_regel: '„Wer kocht, räumt auf“', review_first: 'Punkte erst nach dem Prüfen', erinnerung: 'Erinnerungen', dienste: 'Dienstplan', extras_sperre: 'Extras erst nach den Diensten', video_pflicht: 'Nachher als Video (10 Sekunden)', claude_aktiv: 'Claude', claude_prueft: 'Claude prüft Fotos' };
 const an = v => (v === true ? 'an' : v === false ? 'aus' : String(v ?? '-'));
 function regelnText(s, set, personen) {
   const bits = Object.entries(set).map(([k, v]) => `${REGEL_TEXT[k] || k} ${an(s[k])} → ${an(v)}`);
