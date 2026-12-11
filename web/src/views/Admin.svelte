@@ -3,7 +3,7 @@
   import * as L from '../../../shared/logic.js';
   import Icon from '../parts/Icon.svelte';
   import { S, G, mem, mName, post, put } from '../lib/store.svelte.js';
-  import { open, toast, tryDo } from '../lib/ui.svelte.js';
+  import { open, toast, tryDo, voteMsg } from '../lib/ui.svelte.js';
   import { roomOf, allRooms } from '../lib/rooms.js';
   import TaskEdit from '../sheets/TaskEdit.svelte';
   import MemberEdit from '../sheets/MemberEdit.svelte';
@@ -34,7 +34,13 @@
   const norm = o => JSON.stringify(Object.keys(o || {}).sort().map(id => { const r = L.dienstRegel({ dienst_regeln: o }, id); return [id, [...r.ohne].sort(), r.anzahl, r.mehr]; }).filter(([, o2, a, m]) => o2.length || a || m !== 1));
   const regelnDirty = $derived(norm(rules.dienst_regeln) !== norm(S.settings.dienst_regeln));
   const dirty = $derived(regelnDirty || ['tagesziel', 'ziel_gross', 'ziel_klein', 'min_minutes', 'review_first', 'koch_regel', 'erinnerung', 'dienste', 'extras_sperre', 'claude_aktiv', 'claude_prueft'].some(k => rules[k] !== S.settings[k]));
-  const saveRules = async () => (await tryDo(() => put('/settings', rules))) && toast('Regeln gespeichert');
+  // Regeln gelten erst, wenn alle Admins zugestimmt haben: bis dahin wieder die geltenden zeigen
+  async function saveRules() {
+    let r;
+    if (!(await tryDo(async () => { r = await put('/settings', rules); }))) return;
+    toast(voteMsg(r, 'Regeln gespeichert'), r?.abstimmung ? 5000 : 2800);
+    if (r?.abstimmung && !r.angenommen) rules = { ziel_gross: 10, ziel_klein: 6, ...S.settings, dienst_regeln: JSON.parse(JSON.stringify(S.settings.dienst_regeln || {})) };
+  }
   let infos = $state(S.claudeInfos);
   async function saveInfos() {
     let r;

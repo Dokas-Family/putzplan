@@ -13,6 +13,7 @@ import { db, DATA, q, row, out, insert, patch, getMeta, setMeta, settings, logic
 import { on, match, Fail, now, emit, emitTo, emitRaw, emitRow, logError } from './core.js';
 import { notify } from './push.js';
 import { freeUp } from './plan.js';
+import { vorschlagen, abstimmen, standText, antwortText } from './abstimmung.js';
 import { PERSONA_BASE, frames } from './reviewer.js';
 import { ICONS } from '../web/src/lib/md.js';
 import * as L from '../shared/logic.js';
@@ -128,6 +129,7 @@ function lage(me) {
   const royals = L.royals(st, d);
   const asks = q.all(`select * from antraege where (member_id = ? or by = ?) and created_at >= ?${isAdmin(me) ? '' : " and kind <> 'meldung'"} order by created_at desc limit 8`, me.id, me.id, new Date(Date.now() - 14 * 864e5).toISOString());
   const infos = String(getMeta('claude_infos') || '').trim();
+  const votes = isAdmin(me) ? q.all("select * from antraege where kind = 'abstimmung' and status = 'offen' order by created_at").map(r => out('antraege', r)) : [];
   return [
     `Jetzt: ${d.toLocaleString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} Uhr (heute ist ${k}). ${plan ? 'Der Dienstplan läuft.' : 'Ohne Dienstplan (Tagesziel in Punkten, mit Punktekonto zum Einlösen).'}${st.settings.plan_start && st.settings.plan_start > k ? ` Der Dienstplan startet am ${dayLabel(L.fromKey(st.settings.plan_start))}.` : ''}`,
     `Es schreibt: ${me.name} (${ROLE[me.role] || 'Erwachsen'}${isAdmin(me) ? ', Admin: alles, was sie oder er will' : ', kein Admin: es gilt der Schutz gegen Mogeln'}).`,
@@ -137,6 +139,7 @@ function lage(me) {
     `Offen bei ${me.name}:\n${mine.map(e => '- ' + line(e)).join('\n') || '- nichts'}`,
     others.length ? `Offene Dienste der anderen von heute (übernehmbar):\n${others.map(e => '- ' + line(e)).join('\n')}` : '',
     asks.length ? `Anträge von oder für ${me.name}:\n${asks.map(a => `- [${a.id}] ${antragText(a)}: ${a.status}${a.note ? ` (${a.note})` : ''}`).join('\n')}` : '',
+    votes.length ? `Offene Abstimmungen (gelten erst, wenn alle Admins zustimmen; ${me.name} kann mit antrag_entscheiden zustimmen oder ablehnen, aber nur, wenn ${me.name} das ausdrücklich sagt):\n${votes.map(a => `- [${a.id}] ${antragText(a)}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -177,6 +180,19 @@ function wealth() {
   for (const e of st.entries) if (L.counts(e, st.settings)) for (const [id, p] of Object.entries(L.shares(e))) sums[id] = (sums[id] || 0) + p;
   if (!plan) for (const m of st.members) sums[m.id] = (sums[m.id] || 0) + L.bank(ix, m, st, d);
   return sums;
+}
+/**
+ * Krankmeldungen, freie Tage, Pensum, Rolle, Pause und Abwesenheit gelten nur per Abstimmung aller Admins
+ * (Felix, 11.12.2026). Darum lässt die Datenbank sie auch Claude nicht direkt ändern, und Abstimmungen auch nicht.
+ */
+const PERSON_REGEL = ['role', 'active', 'w_weekday', 'w_weekend', 'ziel_min', 'away_from', 'away_to'];
+function brauchtAbstimmung(c) {
+  const neu = row(c.t, c.id), alt = c.old;
+  if (c.t === 'entries') { const frei = r => r?.task_id === 'frei' && r.status === 'done'; return frei(neu) && !(frei(alt) && alt.period === neu.period && alt.member_id === neu.member_id); }
+  if (c.t === 'members') return !neu || PERSON_REGEL.some(k => String(neu[k] ?? '') !== String(alt?.[k] ?? ''));
+  if (c.t === 'antraege') return neu?.kind === 'abstimmung' || alt?.kind === 'abstimmung';
+  if (c.t === 'tage') return !!neu && neu.goal === 0 && alt?.goal !== 0;
+  return false;
 }
 function sqlTool(me, a, turn) {
   const sql = String(a.sql || '').trim().replace(/;\s*$/, ''), zweck = str(a.zweck, 160) || 'ohne Angabe';
@@ -228,6 +244,7 @@ function sqlTool(me, a, turn) {
       const w1 = wealth(), gain = Object.keys(w1).filter(id => (w1[id] || 0) - (w0[id] || 0) > BONUS_MAX);
       if (gain.length) throw new Fail(403, `Abgelehnt: Das brächte ${gain.map(nameOf).join(', ')} mehr als ${BONUS_MAX} Punkte. Im Chat mit Nicht-Admins geht das nur als kleiner Bonus mit Beweis oder als Antrag an die Admins.`);
     }
+    if (diff.some(brauchtAbstimmung)) throw new Fail(403, 'Abgelehnt: Krankmeldungen, freie Tage, Pensum, Mindestziel, Rolle, Pause, Abwesenheit und Abstimmungen ändert die Datenbank nicht. Das gilt nur, wenn alle Admins zustimmen: nimm krank_melden, belohnen (frei), antrag_stellen (frei), person_aendern oder regeln_aendern, daraus wird eine Abstimmung.');
     db.exec('release claude_sql');
   } catch (e) { db.exec('rollback to claude_sql'); db.exec('release claude_sql'); throw e; }
   if (!diff.length) return 'Ausgeführt, geändert hat sich nichts.';
@@ -316,7 +333,7 @@ Hinweise: Zeiten (created_at, before_at, after_at, at) sind ISO in UTC, Deutschl
   T('bonus_geben', `Deine eigene Entscheidung: kleiner Bonus von 1 bis ${BONUS_MAX} Punkten für nachgewiesene Extra-Arbeit. Nur mit Beweis: „chatfoto“ (ein Foto, das die Person in den letzten 30 Minuten hier geschickt hat) oder die Kennung eines Eintrags mit Fotos, den du dir angesehen hast. Von dir höchstens ${BONUS_DAY} Bonuspunkte pro Person und Tag.`, {
     person: S('Wer den Bonus bekommt'), punkte: N(`1 bis ${BONUS_MAX}`), grund: S('Kurz, steht als Titel in der App'), beweis: S('„chatfoto“ oder Kennung eines Eintrags'),
   }, ['person', 'punkte', 'grund', 'beweis']),
-  T('antrag_stellen', 'Antrag an die Admins, wenn du etwas nicht selbst entscheiden darfst oder willst: art „bonus“ (mehr als 3 Punkte oder ohne Beweis), „frei“ (freier Tag), „sonstiges“ (alles andere). Die Admins bekommen Bescheid und entscheiden in der App.', {
+  T('antrag_stellen', 'Antrag an die Admins, wenn du etwas nicht selbst entscheiden darfst oder willst: art „bonus“ (mehr als 3 Punkte oder ohne Beweis), „frei“ (freier Tag: wird eine Abstimmung, gilt erst, wenn alle Admins zustimmen), „sonstiges“ (alles andere). Die Admins bekommen Bescheid und entscheiden in der App.', {
     art: S('Was', { enum: ['bonus', 'frei', 'sonstiges'] }), person: S('Für wen'), punkte: N('Nur bei bonus: wie viele'), tag: S('Nur bei frei: JJJJ-MM-TT'),
     grund: S('Worum es geht, in einem Satz'), beweis: S('Optional: „chatfoto“ oder Kennung eines Eintrags'),
   }, ['art', 'person', 'grund']),
@@ -325,18 +342,21 @@ Hinweise: Zeiten (created_at, before_at, after_at, at) sind ISO in UTC, Deutschl
   }, ['person', 'was']),
   T('chatfoto_entfernen', 'Fotos aus dem Chat der schreibenden Person entfernen, aber nur, wenn sie ausdrücklich darum bittet. Sie kommen 30 Tage in den Papierkorb. Fotos, die als Beweis für einen Bonus, Antrag oder eine Meldung dienen, bleiben.', { alle: { type: 'boolean', description: 'true: alle, sonst nur das letzte' } }),
   T('chatfoto_zurueckholen', 'Entfernte Fotos aus dem Papierkorb wieder in den Chat der schreibenden Person holen (geht 30 Tage lang).', { alle: { type: 'boolean', description: 'true: alle, sonst nur das zuletzt entfernte' } }),
-  T('krank_melden', `Krank melden: ab heute 1 bis ${L.KRANK_TAGE} Tage. Zählt wie frei: Die Dienste gehen an die anderen, die Serie bleibt. Jede Person darf sich selbst krank melden (kein Antrag nötig), Admins auch andere. Die Admins bekommen Bescheid.`, {
+  T('krank_melden', `Krankmeldung beantragen: ab heute 1 bis ${L.KRANK_TAGE} Tage. Startet eine Abstimmung: Sie gilt erst, wenn ALLE Admins zugestimmt haben (ein Admin, der sich selbst meldet, hat damit schon zugestimmt). Dann zählt sie wie frei: Die Dienste gehen an die anderen, die Serie bleibt. Jede Person darf das für sich selbst beantragen, Admins auch für andere.`, {
     person: S('Wer (nur im Chat mit Admins jemand anderes, sonst die schreibende Person)'), tage: N(`1 bis ${L.KRANK_TAGE}, ab heute`),
   }),
   T('wieder_gesund', 'Wieder gesund: Krankmeldungen ab morgen zurücknehmen (heute bleibt, wie es ist).', { person: S('Wer (nur im Chat mit Admins jemand anderes)') }),
   // Nur im Chat mit Admins
-  T('belohnen', 'Nur im Chat mit Admins: Belohnung (bonus), Abmahnung (warn) oder freier Tag (frei) vergeben.', {
+  T('belohnen', 'Nur im Chat mit Admins: Belohnung (bonus), Abmahnung (warn) oder freier Tag (frei) vergeben. Ein freier Tag wird eine Abstimmung und gilt erst, wenn alle Admins zustimmen.', {
     art: S('Was', { enum: ['bonus', 'warn', 'frei'] }), person: S('Für wen'), punkte: N('Bei bonus und warn: 1 bis 50'), grund: S('Grund, steht als Titel'), tag: S('Bei frei: der freie Tag als JJJJ-MM-TT (bis 6 Tage zurück, bis 14 voraus)'),
   }, ['art', 'person']),
-  T('antrag_entscheiden', 'Nur im Chat mit Admins: einen offenen Antrag annehmen oder ablehnen, eine Meldung als erledigt abhaken (annehmen).', { id: S('Kennung des Antrags'), annehmen: { type: 'boolean', description: 'true = annehmen' }, notiz: S('Kurze Begründung') }, ['id', 'annehmen']),
-  T('regeln_aendern', 'Nur im Chat mit Admins: Regeln der App ändern. Nur die Werte angeben, die sich ändern, z. B. {"dienste": false} oder {"tagesziel": 5}. Schlüssel: min_minutes, tagesziel, ziel_gross, ziel_klein, koch_regel, review_first, erinnerung, dienste, extras_sperre, claude_aktiv, claude_prueft, dienst_regeln. dienst_regeln sind die dauerhaften Dienstplan-Regeln je Person: {"<Personenkennung>": {"ohne": ["Küche"], "anzahl": true, "mehr": 1.3}}; ohne = Bereiche, aus denen die Person nie Dienste bekommt (auch nicht per Übernehmen oder Umverteilen), anzahl = nach Anzahl der Dienste statt nach Minuten verteilen, mehr = Faktor fürs Pensum (1 normal). Immer das ganze Objekt mit allen Personen schicken, es ersetzt das alte.', {
+  T('antrag_entscheiden', 'Nur im Chat mit Admins: einen offenen Antrag annehmen oder ablehnen, eine Meldung als erledigt abhaken (annehmen). Bei einer Abstimmung ist das die Stimme der schreibenden Person (nur, wenn sie das ausdrücklich will); entschieden ist erst, wenn alle Admins zugestimmt haben oder einer dagegen ist.', { id: S('Kennung des Antrags'), annehmen: { type: 'boolean', description: 'true = annehmen' }, notiz: S('Kurze Begründung') }, ['id', 'annehmen']),
+  T('regeln_aendern', 'Nur im Chat mit Admins: Änderung der Regeln zur Abstimmung stellen. Gilt erst, wenn ALLE Admins zugestimmt haben (die schreibende Person hat damit schon zugestimmt). Nur die Werte angeben, die sich ändern, z. B. {"dienste": false} oder {"tagesziel": 5}. Schlüssel: min_minutes, tagesziel, ziel_gross, ziel_klein, koch_regel, review_first, erinnerung, dienste, extras_sperre, claude_aktiv, claude_prueft, dienst_regeln. dienst_regeln sind die dauerhaften Dienstplan-Regeln je Person: {"<Personenkennung>": {"ohne": ["Küche"], "anzahl": true, "mehr": 1.3}}; ohne = Bereiche, aus denen die Person nie Dienste bekommt (auch nicht per Übernehmen oder Umverteilen), anzahl = nach Anzahl der Dienste statt nach Minuten verteilen, mehr = Faktor fürs Pensum (1 normal). Immer das ganze Objekt mit allen Personen schicken, es ersetzt das alte.', {
     aenderungen: { type: 'object', description: 'Die zu ändernden Werte' },
   }, ['aenderungen']),
+  T('person_aendern', 'Nur im Chat mit Admins: Pensum (w_weekday Mo–Fr, w_weekend Wochenende, 0 bis 3, 1 normal), eigenes Mindestziel (ziel_min), Rolle (role: admin, mitglied, kind), pausiert (active false) oder Abwesenheit (away_from und away_to als JJJJ-MM-TT, beide null = keine) einer Person ändern. Das sind Regeln: Es wird eine Abstimmung und gilt erst, wenn alle Admins zugestimmt haben. Über die Datenbank geht das nicht.', {
+    person: S('Wer'), aenderungen: { type: 'object', description: 'Nur die Werte, die sich ändern, z. B. {"w_weekday": 0.8}' },
+  }, ['person', 'aenderungen']),
   T('app_neustarten', 'Nur im Chat mit Admins und nur, wenn sie es wollen: den Dienst der App neu starten (dauert etwa 10 bis 20 Sekunden, alle müssen danach kurz neu laden). Höchstens alle 10 Minuten.', { grund: S('Warum') }, ['grund']),
 ];
 
@@ -422,6 +442,7 @@ export function antragText(a) {
   if (a.kind === 'bonus') return `+${a.points} Punkte für ${who}: ${a.reason}`;
   if (a.kind === 'frei') return `Freier Tag für ${who} am ${a.day ? dayLabel(L.fromKey(a.day)) : '?'}: ${a.reason}`;
   if (a.kind === 'meldung') return `Meldung zu ${who}: ${a.reason}`;
+  if (a.kind === 'abstimmung') return `Abstimmung: ${a.reason} (${standText(a)})`;
   return `${who}: ${a.reason}`;
 }
 /** Anträge gehen an die Person (und wer ihn gestellt hat) und die Admins, Meldungen nur an die Admins. */
@@ -433,6 +454,14 @@ const emitAntrag = a => {
 function antrag(me, a, turn) {
   const kind = ['bonus', 'frei', 'sonstiges'].includes(a.art) ? a.art : 'sonstiges', m = person(a.person), reason = str(a.grund, 300);
   if (!reason) throw new Fail(400, 'Worum geht es?');
+  if (kind === 'frei') {
+    // Freie Tage gelten nur, wenn alle Admins zustimmen: gleich als Abstimmung
+    const day = isDate(a.tag) ? a.tag : L.dKey(new Date()), d = L.fromKey(day);
+    if (q.get("select id from entries where task_id = 'frei' and member_id = ? and period = ? and status = 'done'", m.id, day)) throw new Fail(409, `${m.name} hat an dem Tag schon frei`);
+    const r = vorschlagen(me, { art: 'frei', member_id: m.id, text: `${m.name} hat ${dayLabel(d)} frei („${reason}“)`, daten: { member_id: m.id, day, title: 'Freier Tag (Antrag)' } });
+    turn.actions.push({ icon: 'send', text: 'Abstimmung: freier Tag' });
+    return `Abstimmung gestartet. ${antwortText(r)}`;
+  }
   if (q.get("select count(*) as n from antraege where by = ? and status = 'offen' and kind <> 'meldung'", me.id).n >= OPEN_MAX) throw new Fail(409, `Es sind schon ${OPEN_MAX} Anträge offen. Erst müssen die Admins entscheiden.`);
   const points = kind === 'bonus' ? Math.min(50, Math.max(1, Math.round(+a.punkte) || 2)) : null;
   const day = kind === 'frei' ? (isDate(a.tag) ? a.tag : L.dKey(new Date())) : null;
@@ -461,6 +490,7 @@ export function decide(me, id, accept, note = '') {
   const a = row('antraege', str(id, 64));
   if (!a) throw new Fail(404, 'Diesen Antrag gibt es nicht');
   if (a.status !== 'offen') throw new Fail(409, 'Darüber ist schon entschieden');
+  if (a.kind === 'abstimmung') return abstimmen(me, a.id, accept, note);
   if (a.kind === 'meldung') {
     patch('antraege', a.id, { status: 'erledigt', decided_by: me.id, decided_at: now(), note: str(note, 200) || null });
     emitAntrag(row('antraege', a.id));
@@ -469,13 +499,9 @@ export function decide(me, id, accept, note = '') {
   const m = person(a.member_id);
   if (accept && a.kind === 'bonus') call(me, 'POST', '/api/entries/reward', { kind: 'bonus', member_id: m.id, points: a.points, reason: a.reason.slice(0, 160) });
   if (accept && a.kind === 'frei') {
-    const d = L.fromKey(a.day || L.dKey(new Date())), eid = randomUUID(), title = 'Freier Tag (Antrag)';
-    if (!q.get("select id from entries where task_id = 'frei' and member_id = ? and period = ? and status = 'done'", m.id, L.dKey(d))) {
-      insert('entries', { id: eid, task_id: 'frei', title, member_id: m.id, period: L.dKey(d), slot: eid, status: 'done', points: L.goalOf({ settings: settings(), tage: tageMap() }, out('members', m), d) || 1, after_at: d.toISOString(), created_at: now(), created_by: me.id, helpers: [] });
-      emit('entries', row('entries', eid));
-      notify(m.id, 'Du hast frei!', `${d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'numeric' })}: Antrag angenommen`);
-      if (L.dKey(d) === L.dKey(new Date())) freeUp(m.id);
-    }
+    // Alter Antrag auf einen freien Tag: wird jetzt eine Abstimmung aller Admins
+    const day = a.day || L.dKey(new Date());
+    if (!q.get("select id from entries where task_id = 'frei' and member_id = ? and period = ? and status = 'done'", m.id, day)) vorschlagen(me, { art: 'frei', member_id: m.id, text: `${m.name} hat ${dayLabel(L.fromKey(day))} frei („${a.reason.slice(0, 120)}“)`, daten: { member_id: m.id, day, title: 'Freier Tag (Antrag)' } });
   }
   patch('antraege', a.id, { status: accept ? 'angenommen' : 'abgelehnt', decided_by: me.id, decided_at: now(), note: str(note, 200) || null });
   const r = row('antraege', a.id);
@@ -595,8 +621,12 @@ async function runTool(me, name, a, turn) {
       const m = a.person ? person(a.person) : me;
       const r = call(me, 'POST', '/api/krank', { member_id: m.id, days: a.tage || 1 });
       const days = r.days.map(k => dayLabel(L.fromKey(k)));
-      turn.actions.push({ icon: 'thermometer', text: `${m.id === me.id ? 'Krank gemeldet' : `${m.name} krank gemeldet`}: ${days.join(', ')}` });
-      return `Erledigt: ${m.name} ist krank gemeldet (${days.join(', ')}). Die Dienste gehen an die anderen, die Serie bleibt, die Admins wissen Bescheid.`;
+      if (r.angenommen) {
+        turn.actions.push({ icon: 'thermometer', text: `${m.id === me.id ? 'Krank gemeldet' : `${m.name} krank gemeldet`}: ${days.join(', ')}` });
+        return `Erledigt: ${m.name} ist krank gemeldet (${days.join(', ')}). Die Dienste gehen an die anderen, die Serie bleibt.`;
+      }
+      turn.actions.push({ icon: 'thermometer', text: `Abstimmung: ${m.name} krank (${days.join(', ')})` });
+      return `Krankmeldung beantragt (${days.join(', ')}). Sie gilt noch NICHT: ${antwortText(r)} Bis dahin bleiben die Dienste bei ${m.name}. Sag das der Person ehrlich.`;
     }
     case 'wieder_gesund': {
       const m = a.person ? person(a.person) : me;
@@ -607,8 +637,12 @@ async function runTool(me, name, a, turn) {
     case 'belohnen': {
       adminChat(me, 'Belohnen, abmahnen und frei geben');
       const m = person(a.person), kind = ['bonus', 'warn', 'frei'].includes(a.art) ? a.art : 'bonus';
-      call(me, 'POST', '/api/entries/reward', { kind, member_id: m.id, points: a.punkte, reason: str(a.grund, 160), day: isDate(a.tag) ? a.tag : undefined });
+      const res = call(me, 'POST', '/api/entries/reward', { kind, member_id: m.id, points: a.punkte, reason: str(a.grund, 160), day: isDate(a.tag) ? a.tag : undefined });
       const d = isDate(a.tag) ? L.fromKey(a.tag) : new Date();
+      if (res.abstimmung && !res.angenommen) {
+        turn.actions.push({ icon: 'tree-palm', text: `Abstimmung: frei für ${m.name} am ${dayLabel(d)}` });
+        return `Abstimmung gestartet: ${m.name} am ${dayLabel(d)} frei. ${antwortText(res)}`;
+      }
       turn.actions.push({ icon: kind === 'warn' ? 'triangle-alert' : kind === 'frei' ? 'tree-palm' : 'star', text: kind === 'warn' ? `Abmahnung für ${m.name}` : kind === 'frei' ? `Frei für ${m.name} am ${dayLabel(d)}` : `Belohnung für ${m.name}` });
       return kind === 'frei' ? `Erledigt: ${m.name} hat am ${dayLabel(d)} frei.` : 'Erledigt.';
     }
@@ -622,9 +656,23 @@ async function runTool(me, name, a, turn) {
       adminChat(me, 'Regeln ändern');
       const ch = a.aenderungen && typeof a.aenderungen === 'object' ? a.aenderungen : null;
       if (!ch || !Object.keys(ch).length) throw new Fail(400, 'Welche Werte sollen sich ändern?');
-      call(me, 'PUT', '/api/settings', { ...settings(), ...ch });
+      const r = call(me, 'PUT', '/api/settings', { ...settings(), ...ch });
+      if (r.abstimmung && !r.angenommen) {
+        turn.actions.push({ icon: 'settings', text: 'Abstimmung: Regeln' });
+        return `Abstimmung gestartet: ${r.abstimmung.reason}. ${antwortText(r)} Bis dahin gelten die alten Regeln.`;
+      }
       turn.actions.push({ icon: 'settings', text: 'Regeln geändert' });
       return `Erledigt. Die Regeln sind jetzt: ${JSON.stringify(settings())}`;
+    }
+    case 'person_aendern': {
+      adminChat(me, 'Pensum, Rolle oder Abwesenheit ändern');
+      const m = person(a.person), ch = a.aenderungen && typeof a.aenderungen === 'object' ? a.aenderungen : {};
+      const ok = ['w_weekday', 'w_weekend', 'ziel_min', 'role', 'active', 'away_from', 'away_to'], pick = Object.fromEntries(Object.entries(ch).filter(([k]) => ok.includes(k)));
+      if (!Object.keys(pick).length) throw new Fail(400, `Was soll sich ändern? Möglich: ${ok.join(', ')}`);
+      const r = call(me, 'PUT', `/api/members/${m.id}`, { ...out('members', m), ...pick });
+      if (!r.abstimmung) return 'Da ändert sich nichts.';
+      turn.actions.push({ icon: 'user', text: `Abstimmung: ${m.name}` });
+      return r.angenommen ? `Erledigt: ${r.abstimmung.reason}.` : `Abstimmung gestartet: ${r.abstimmung.reason}. ${antwortText(r)}`;
     }
     case 'app_neustarten': {
       adminChat(me, 'Die App neu starten');
@@ -663,12 +711,13 @@ So sieht deine Antwort aus (der Chat zeigt Markdown an):
 - Sag nach einer Aktion in einem Satz, was du gemacht hast. Kennungen nennst du nicht, die versteht niemand.
 
 Deine Rechte:
-- Du hast volle Rechte, mehr als ein Admin: alle Werkzeuge der App, die Datenbank zum Lesen und Schreiben (datenbank) und den Quellcode zum Lesen (quellcode). Im Chat mit Admins (Dorina und Felix) tust du, was sie wollen, auch Belohnungen, Abmahnungen, freie Tage, Regeln ändern, Chat-Nachrichten oder Protokollzeilen löschen und die App neu starten. Gesperrt sind nur Sitzungen, Push-Anmeldungen, PIN-Hashes und Schlüssel, damit niemand über den Chat fremde Konten übernehmen kann.
+- Du hast volle Rechte, mehr als ein Admin: alle Werkzeuge der App, die Datenbank zum Lesen und Schreiben (datenbank) und den Quellcode zum Lesen (quellcode). Im Chat mit Admins (wer Admin ist, steht in der Lage) tust du, was sie wollen, auch Belohnungen, Abmahnungen, freie Tage, Regeln ändern, Chat-Nachrichten oder Protokollzeilen löschen und die App neu starten. Gesperrt sind nur Sitzungen, Push-Anmeldungen, PIN-Hashes und Schlüssel, damit niemand über den Chat fremde Konten übernehmen kann.
 - Den Code der App ändern kannst du nicht. Wünscht sich jemand eine neue Funktion, sag, dass Felix sie in Claude Code einbauen kann.
 - Alles, was du änderst, steht im Protokoll und lässt sich dort zurücknehmen. Ändere trotzdem nur, was nötig ist, und prüf vorher mit SELECT, was betroffen ist. Lieber status 'rejected' als löschen.
 - Repariert die App etwas falsch oder hat sie einen Fehler (falscher Tag, doppelter Eintrag, Serie durch einen Fehler kaputt, aus Versehen abgehakt, falsch zugeordnet), reparierst du es selbst, egal wer schreibt. Erst nachsehen und verstehen, dann reparieren und kurz erklären.
 - Was die Admins über die Familie hinterlegt haben, kann veraltet sein. Widerspricht es den Daten der App (Dienstplan, Regeln, Pensum, Einträge), gelten die Daten. Bei allem Wichtigen erst nachsehen, dann antworten.
-- Meldet sich jemand krank (auch „mir geht's nicht gut, kann heute nicht“), trag es direkt mit krank_melden ein, kein Antrag nötig. Wünsch gute Besserung. Geht es wieder, wieder_gesund.
+- Feste Familienregel seit 11.12.2026 (Felix): Krankmeldungen, freie Tage und jede Änderung an den Regeln (Regeln der App, Dienstplan-Regeln und gesperrte Bereiche je Person, Pensum, Mindestziel, Rolle, Pause, Abwesenheit) gelten erst, wenn ALLE Admins zugestimmt haben. Deine Werkzeuge (krank_melden, belohnen mit frei, antrag_stellen mit frei, regeln_aendern, person_aendern) starten dafür eine Abstimmung; die Admins stimmen in der App ab. Über die Datenbank, eigene Bereiche oder andere Umwege geht das nicht, und du versuchst es auch nicht. Sag ehrlich, dass es erst gilt, wenn alle zugestimmt haben, und wer noch fehlt.
+- Meldet sich jemand krank (auch „mir geht's nicht gut, kann heute nicht“), beantrag es mit krank_melden. Wünsch gute Besserung und sag, dass die Admins noch zustimmen müssen. Geht es wieder, wieder_gesund.
 - Fotos im Chat entfernst du nur, wenn die schreibende Person dich ausdrücklich darum bittet, und nur die, um die es geht. Nie auf eigene Faust, nie weil du glaubst, jemanden zu erkennen: Auf Fotos kannst du niemanden sicher erkennen. Entfernte Fotos lassen sich 30 Tage lang zurückholen.
 - Bilder aus der Galerie (nur Admins können sie schicken, zum Beispiel Screenshots) schaust du dir an und hilfst damit, als Beweis zählen sie nie.
 

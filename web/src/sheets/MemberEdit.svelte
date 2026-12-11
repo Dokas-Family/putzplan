@@ -2,7 +2,7 @@
   import Icon from '../parts/Icon.svelte';
   import Head from '../parts/Head.svelte';
   import { S, put, del } from '../lib/store.svelte.js';
-  import { toast, tryDo } from '../lib/ui.svelte.js';
+  import { toast, tryDo, voteMsg } from '../lib/ui.svelte.js';
   import { DAYS, ROLES } from '../../../shared/logic.js';
   let { member = null, close } = $props();
   // svelte-ignore state_referenced_locally
@@ -18,7 +18,8 @@
     if (!f.name.trim()) return toast('Der Name fehlt');
     if (away && (!f.away_from || !f.away_to || f.away_to < f.away_from)) return toast('Bitte Von und Bis für die Abwesenheit eintragen');
     const body = { ...f, away_from: away ? f.away_from : null, away_to: away ? f.away_to : null, ziel_min: f.ziel_min === '' || f.ziel_min == null ? null : +f.ziel_min };
-    if (await tryDo(() => put('/members/' + (member?.id || crypto.randomUUID()), body))) { toast('Gespeichert'); close(); }
+    let r;
+    if (await tryDo(async () => { r = await put('/members/' + (member?.id || crypto.randomUUID()), body); })) { toast(voteMsg(r, 'Gespeichert'), r?.abstimmung ? 5000 : 2800); close(); }
   }
   async function remove() {
     if (confirm(`${f.name} wirklich entfernen? Die alten Einträge bleiben erhalten.`) && (await tryDo(() => del('/members/' + member.id)))) close();

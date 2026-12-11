@@ -96,7 +96,8 @@ export async function resetPin(m) {
 export async function krank(days, memberId = S.meId) {
   let res;
   if (await tryDo(async () => { res = await post('/krank', { days, member_id: memberId }); })) {
-    toast(memberId === S.meId ? 'Gute Besserung! 🤒 Deine Dienste machen heute die anderen.' : `${mName(memberId)} ist krank gemeldet.`, 4000);
+    if (res.abstimmung && !res.angenommen) toast(`Gute Besserung! 🤒 Die Krankmeldung gilt, sobald alle Admins zugestimmt haben (fehlt noch: ${res.fehlt.join(', ')}). Bis dahin bleiben die Dienste.`, 6000);
+    else toast(memberId === S.meId ? 'Gute Besserung! 🤒 Deine Dienste machen heute die anderen.' : `${mName(memberId)} ist krank gemeldet.`, 4000);
     return res;
   }
 }

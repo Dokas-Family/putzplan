@@ -90,6 +90,8 @@ export const G = {
   get proposals() { return S.tasks.filter(t => t.proposed_by); },
   /** Offene Anträge, die Claude für die Admins gestellt hat. */
   get openAntraege() { return S.antraege.filter(a => a.status === 'offen'); },
+  /** Offen und wartet auf mich (bei Abstimmungen: ich habe noch nicht abgestimmt). */
+  get todoAntraege() { return S.antraege.filter(a => a.status === 'offen' && !(a.kind === 'abstimmung' && a.stimmen && S.meId in a.stimmen)); },
   /** Hat Claude mir geschrieben, seit ich zuletzt im Chat war? */
   get chatNew() {
     const mine = S.chat.findLast(m => m.member_id === S.meId && m.role === 'claude')?.created_at || '';

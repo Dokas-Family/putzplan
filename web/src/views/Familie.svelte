@@ -25,8 +25,8 @@
     G.backupLate && { icon: 'database-backup', c: 'bad', title: 'Sicherung überfällig', sub: `Zuletzt: ${new Date(S.backup).toLocaleString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}`, go: toAdmin },
     ...G.pinHelp.map(m => ({ icon: 'key-round', c: 'info', title: `PIN vergessen: ${m.name}`, sub: 'Antippen zum Zurücksetzen', go: () => resetPin(m) })),
     G.openAntraege.length && (() => {
-      const n = G.openAntraege.filter(a => a.kind !== 'meldung').length, w = G.openAntraege.length - n;
-      return { icon: w ? 'shield-alert' : 'send', c: w ? 'bad' : 'brand', title: 'Von Claude', sub: `${[n && `${n} ${n === 1 ? 'Antrag' : 'Anträge'}`, w && `${w} ${w === 1 ? 'Meldung' : 'Meldungen'}`].filter(Boolean).join(', ')} · ${[...new Set(G.openAntraege.map(a => mName(a.member_id)))].join(', ')}`, go: () => open(Antraege) };
+      const v = G.openAntraege.filter(a => a.kind === 'abstimmung').length, w = G.openAntraege.filter(a => a.kind === 'meldung').length, n = G.openAntraege.length - v - w;
+      return { icon: w ? 'shield-alert' : v ? 'vote' : 'send', c: w ? 'bad' : 'brand', title: v && !n && !w ? 'Abstimmung' : 'Anträge', sub: `${[v && `${v} ${v === 1 ? 'Abstimmung' : 'Abstimmungen'}`, n && `${n} ${n === 1 ? 'Antrag' : 'Anträge'}`, w && `${w} ${w === 1 ? 'Meldung' : 'Meldungen'}`].filter(Boolean).join(', ')} · ${[...new Set(G.openAntraege.map(a => mName(a.member_id)))].join(', ')}`, go: () => open(Antraege) };
     })(),
     G.queue.length && { icon: 'eye', c: 'brand', title: 'Fotos prüfen', sub: `${G.queue.length} Vorher/Nachher-${G.queue.length === 1 ? 'Paar' : 'Paare'} noch nicht geprüft`, go: () => open(Review) },
     G.proposals.length && { icon: 'lightbulb', c: 'warn', title: 'Vorschläge', sub: `${G.proposals.length} neue Aufgaben-Ideen`, go: () => open(Proposals) },

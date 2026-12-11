@@ -28,7 +28,7 @@
   const VIEWS = { heute: Today, familie: Familie, fotos: Photos, claude: Chat, ich: Me, verwaltung: Admin };
   const items = $derived(NAV.filter(n => !n.admin || G.admin));
   const View = $derived(VIEWS[items.some(n => n.id === S.tab) ? S.tab : 'heute']);
-  const badge = $derived(G.admin ? G.queue.length + G.proposals.length + G.pinHelp.length + G.openAntraege.length : 0);
+  const badge = $derived(G.admin ? G.queue.length + G.proposals.length + G.pinHelp.length + G.todoAntraege.length : 0);
   const fresh = $derived(G.freshMine); // neue Kommentare bei meinen Beiträgen
   const dot = id => (id === 'familie' ? badge : id === 'fotos' ? fresh : id === 'claude' && G.chatNew && S.tab !== 'claude' ? 1 : 0);
   // Ansicht merken: Reiter und Scrollstelle überstehen Neuladen und Reiterwechsel.

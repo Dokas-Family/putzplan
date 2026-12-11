@@ -2,7 +2,7 @@
   // Ein Dialog für die schnellen Admin-Aktionen: belohnen, abmahnen, frei geben, zuweisen, Durchsage.
   import Head from '../parts/Head.svelte';
   import { G, post, mName } from '../lib/store.svelte.js';
-  import { toast, rain, tryDo } from '../lib/ui.svelte.js';
+  import { toast, rain, tryDo, voteMsg } from '../lib/ui.svelte.js';
   let { kind, member = null, task = null, close } = $props();
   // svelte-ignore state_referenced_locally
   const K = {
@@ -18,12 +18,14 @@
   async function go() {
     if (!K.all && !who) return toast('Für wen?');
     if (!text.trim() && kind !== 'frei' && !task) return toast(kind === 'assign' ? 'Was ist zu tun?' : kind === 'durchsage' ? 'Die Nachricht ist leer' : 'Bitte einen Grund angeben');
-    const ok = await tryDo(() => {
+    let res;
+    const ok = await tryDo(async () => {
       if (kind === 'durchsage') return post('/announce', { text });
       if (kind === 'assign') return task ? post(`/tasks/${task.id}/assign`, { member_id: who }) : post('/entries/adhoc', { kind: 'assign', member_id: who, title: text, points: pts });
-      return post('/entries/reward', { kind, member_id: who, points: pts, reason: text, when });
+      res = await post('/entries/reward', { kind, member_id: who, points: pts, reason: text, when });
     });
     if (!ok) return;
+    if (res?.abstimmung && !res.angenommen) { toast(voteMsg(res), 5000); return close(true); }
     if (kind === 'bonus') rain('⭐🌟🏆💖');
     toast({ bonus: `${mName(who)} bekommt +${pts} Punkte`, warn: `Abmahnung an ${mName(who)} (−${pts} P)`, frei: `${mName(who)} hat ${['heute', 'morgen', 'übermorgen'][when]} frei`, assign: `${mName(who)} hat es jetzt auf der Liste`, durchsage: 'Durchsage ist raus' }[kind]);
     close(true);

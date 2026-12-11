@@ -259,7 +259,7 @@ test('Anfragen von fremden Seiten werden abgelehnt', async () => {
 
 test('Fotos bleiben dauerhaft, ältere lassen sich nachladen', async () => {
   let r = await admin.put('/api/settings', { foto_tage: 5 });
-  assert.ok(!('foto_tage' in r.changes.find(c => c.t === 'settings').row));
+  assert.ok(!('foto_tage' in (await admin.get('/api/state')).settings));
   const old = new Date(Date.now() - 60 * 864e5).toISOString();
   db.prepare("insert into entries (id, task_id, title, member_id, period, slot, status, before_photo, after_photo, before_at, after_at, points, helpers, created_at, review) values ('test-alt', 'adhoc', 'Alter Eintrag', ?, '2026-01-01', 'test-alt', 'done', ?, ?, ?, ?, 2, '[]', ?, 'ok')").run(MIA, entry.before_photo, entry.after_photo, old, old, old);
   const st = await mia.get('/api/state');
@@ -626,8 +626,12 @@ test('Claude mit vollen Rechten: Datenbank lesen und reparieren, Schutz gegen Mo
   assert.ok(!(await admin.get('/api/chat')).messages.some(x => x.id === hi.id));
 });
 
-test('Krank melden: zählt wie frei, jeder für sich, Admins auch für andere, wieder gesund ab morgen', async () => {
+test('Krank melden: erst nach Zustimmung der Admins, zählt wie frei, Admins auch für andere, wieder gesund ab morgen', async () => {
   let r = await mia.post('/api/krank', { days: 3 });
+  assert.ok(r.abstimmung && !r.angenommen, 'gilt erst nach der Abstimmung');
+  assert.ok(!(await mia.get('/api/state')).entries.some(e => e.task_id === 'frei' && e.note === 'krank' && e.member_id === MIA && e.status === 'done'), 'noch nicht krank');
+  assert.equal((await mia.post('/api/krank', { days: 3 })).status, 409, 'nicht doppelt beantragen');
+  assert.equal((await admin.post(`/api/antraege/${r.abstimmung.id}/decide`, { accept: true })).antrag.status, 'angenommen');
   assert.ok(r.days?.length >= 1, 'mindestens heute');
   assert.equal(r.days[0] >= L.dKey(new Date()), true);
   assert.equal((await mia.post('/api/krank', { days: 1 })).status, 409, 'schon krank');
@@ -723,4 +727,54 @@ test('Foto-Aufgabe: Vorher, Nachher, Claude schlägt vor, Mitglieder zur Prüfun
   e = db.prepare('select * from entries where id = ?').get(r.id);
   assert.equal(e.status, 'rejected');
   assert.equal(e.before_photo, null);
+});
+
+test('Abstimmung: Regeln, Pensum, frei und krank gelten erst, wenn alle Admins zustimmen', async () => {
+  const said = r => (r.changes || []).filter(c => c.t === 'chat').map(c => c.row).find(m => m.role === 'claude')?.text || '';
+  const vote = (dev, a, accept) => dev.post(`/api/antraege/${a.abstimmung?.id || a.id}/decide`, { accept });
+  // Mia wird Admin: es gibt nur einen Admin, der schlägt es vor, also gilt es gleich
+  const mia0 = (await admin.get('/api/state')).members.find(m => m.id === MIA);
+  let r = await admin.put('/api/members/' + MIA, { ...mia0, role: 'admin' });
+  assert.equal(r.angenommen, true);
+  assert.equal((await admin.get('/api/state')).members.find(m => m.id === MIA).role, 'admin');
+  // Regeln: Mia schlägt vor, gilt erst mit der Stimme des anderen Admins
+  const ziel = (await admin.get('/api/state')).settings.tagesziel;
+  r = await mia.put('/api/settings', { tagesziel: ziel + 1 });
+  assert.ok(r.abstimmung && !r.angenommen);
+  assert.equal((await admin.get('/api/state')).settings.tagesziel, ziel, 'noch die alte Regel');
+  assert.equal((await lily.post(`/api/antraege/${r.abstimmung.id}/decide`, { accept: true })).status, 403, 'Kinder stimmen nicht ab');
+  assert.equal((await vote(admin, r, true)).antrag.status, 'angenommen');
+  assert.equal((await admin.get('/api/state')).settings.tagesziel, ziel + 1);
+  // Gesperrte Bereiche je Person sind auch Regeln
+  r = await mia.put('/api/settings', { dienst_regeln: { [ADMIN]: { ohne: ['Küche'] } } });
+  assert.ok(r.abstimmung && !r.angenommen);
+  assert.equal((await vote(admin, r, false)).antrag.status, 'abgelehnt');
+  assert.ok(!(await admin.get('/api/state')).settings.dienst_regeln[ADMIN], 'abgelehnt: keine Sperre');
+  // Pensum: Name gilt sofort, Pensum erst nach der Abstimmung
+  const lily0 = (await admin.get('/api/state')).members.find(m => m.id === LILY);
+  r = await mia.put('/api/members/' + LILY, { ...lily0, emoji: '🐱', w_weekday: 2 });
+  let lily1 = (await admin.get('/api/state')).members.find(m => m.id === LILY);
+  assert.equal(lily1.emoji, '🐱');
+  assert.equal(lily1.w_weekday, lily0.w_weekday);
+  await vote(admin, r, true);
+  assert.equal((await admin.get('/api/state')).members.find(m => m.id === LILY).w_weekday, 2);
+  // Frei geben: ein Nein reicht
+  r = await admin.post('/api/entries/reward', { kind: 'frei', member_id: LILY, when: 1 });
+  assert.ok(r.abstimmung && !r.angenommen);
+  assert.equal((await vote(mia, r, false)).antrag.status, 'abgelehnt');
+  // Krank (Kind): beide Admins müssen zustimmen
+  const tomorrow = L.dKey(L.noon(new Date(), -1));
+  db.prepare("update entries set status = 'rejected' where task_id = 'frei' and member_id = ?").run(LILY);
+  r = await lily.post('/api/krank', { days: 1 });
+  assert.equal((await vote(admin, r, true)).antrag.status, 'offen');
+  assert.equal((await vote(admin, r, true)).antrag.status, 'offen', 'nochmal abstimmen zählt nicht doppelt');
+  assert.equal((await vote(mia, r, true)).antrag.status, 'angenommen');
+  assert.ok(db.prepare("select id from entries where task_id = 'frei' and note = 'krank' and member_id = ? and status = 'done'").get(LILY));
+  assert.ok(tomorrow);
+  // Keine Hintertür über Claudes Datenbank-Werkzeug, auch nicht im Chat mit Admins
+  r = await admin.post('/api/chat', { text: `!sql update members set w_weekday = 3 where id = '${LILY}'` });
+  assert.match(said(r), /Abstimmung|abstimm/i);
+  assert.equal((await admin.get('/api/state')).members.find(m => m.id === LILY).w_weekday, 2);
+  r = await admin.post('/api/chat', { text: `!sql update antraege set status = 'angenommen' where kind = 'abstimmung'` });
+  assert.match(said(r), /Abstimmung|abstimm/i);
 });

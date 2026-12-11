@@ -23,6 +23,8 @@ export function toast(msg, ms = 2800) {
 export async function tryDo(fn) {
   try { await fn(); return true; } catch (e) { toast(e.message || 'Hat nicht geklappt', 4000); return false; }
 }
+/** Antwort mit Abstimmung (Krank, frei, Regeln): sagen, dass es erst gilt, wenn alle Admins zustimmen. */
+export const voteMsg = (r, sonst) => (r?.abstimmung && !r.angenommen ? `Abstimmung gestartet. Gilt erst, wenn alle Admins zustimmen (fehlt noch: ${r.fehlt.join(', ')}).` : sonst);
 export const graphemes = s => [...new Intl.Segmenter().segment(s || '')].map(x => x.segment).filter(x => x.trim());
 export function rain(str) {
   const list = graphemes(str);

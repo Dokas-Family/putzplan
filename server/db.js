@@ -56,6 +56,8 @@ db.exec(`
 `);
 // Papierkorb für Chat-Fotos: entfernte Fotos bleiben 30 Tage wiederherstellbar, dann löscht sie der nächtliche Wecker
 if (!hasCol('chat', 'photo_weg')) db.exec('alter table chat add column photo_weg text; alter table chat add column weg_at text;');
+// Abstimmungen (antraege.kind 'abstimmung'): was geändert werden soll und wer schon zugestimmt hat
+if (!hasCol('antraege', 'vorschlag')) db.exec("alter table antraege add column vorschlag text; alter table antraege add column stimmen text default '{}';");
 // Festgeschriebene Regeln je Person und Tag (Tagesziel, galt der Dienstplan?). Kennung "Person|JJJJ-MM-TT".
 // Neue Regeln gelten so erst ab dem nächsten Tag und rechnen nie die Vergangenheit (und damit keine Serie) um.
 db.exec('create table if not exists tage (id text primary key, member_id text, day text, goal integer, plan integer default 0, created_at text)');
@@ -67,7 +69,7 @@ const COLS = {
   entries: ['id', 'task_id', 'title', 'member_id', 'period', 'slot', 'status', 'before_photo', 'before_at', 'after_photo', 'after_at', 'points', 'note', 'helpers', 'created_by', 'created_at', 'review', 'review_note', 'before_video', 'after_video', 'ai', 'pending', 'fuer'],
   reactions: ['id', 'entry_id', 'member_id', 'emoji', 'text', 'created_at', 'reply_to'],
   chat: ['id', 'member_id', 'role', 'text', 'photo', 'actions', 'cost', 'created_at', 'photo_weg', 'weg_at'],
-  antraege: ['id', 'member_id', 'kind', 'points', 'day', 'reason', 'proof', 'status', 'by', 'decided_by', 'decided_at', 'note', 'created_at'],
+  antraege: ['id', 'member_id', 'kind', 'points', 'day', 'reason', 'proof', 'status', 'by', 'decided_by', 'decided_at', 'note', 'created_at', 'vorschlag', 'stimmen'],
   tage: ['id', 'member_id', 'day', 'goal', 'plan', 'created_at'],
 };
 const BOOLS = { members: ['active'], tasks: ['leicht', 'per_person', 'active', 'pflicht'] };
@@ -103,6 +105,10 @@ export function out(table, r) {
     if (!Array.isArray(o.pending)) o.pending = [];
   }
   if (table === 'chat') { try { o.actions = JSON.parse(o.actions || '[]'); } catch { o.actions = []; } delete o.cost; delete o.photo_weg; delete o.weg_at; } // was es kostet, sieht nur der Admin-Überblick
+  if (table === 'antraege' && o.kind === 'abstimmung') {
+    if (typeof o.stimmen !== 'object' || !o.stimmen) try { o.stimmen = JSON.parse(o.stimmen || '{}') || {}; } catch { o.stimmen = {}; }
+    if (typeof o.vorschlag === 'string') try { o.vorschlag = JSON.parse(o.vorschlag); } catch { o.vorschlag = null; }
+  }
   if (table === 'members') { o.has_pin = !!o.pin_hash; delete o.pin_hash; }
   if (table === 'log') { o.can_undo = !!o.undo && !o.undone; delete o.undo; o.undone = !!o.undone; }
   if (table === 'tage') return { id: o.id, goal: o.goal, plan: !!o.plan };

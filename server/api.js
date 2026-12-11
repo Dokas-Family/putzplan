@@ -6,6 +6,7 @@ import { notify, publicKey } from './push.js';
 import { ensurePlan, initPlan, takeBack, freeUp, tell, fixDays } from './plan.js';
 import { soon, reviewNow, reviewerReady, heard, fotoJetzt, fotoKommentar } from './reviewer.js';
 import { antraegeFor, chatLast, chatReady } from './chat.js';
+import { vorschlagen, wennAngenommen } from './abstimmung.js';
 import * as L from '../shared/logic.js';
 
 // ---------- Helfer ----------
@@ -517,9 +518,8 @@ on('POST', '/api/entries/reward', 'admin', ({ body, me }) => {
     const diff = Math.round((d - today) / 864e5);
     if (diff < -6 || diff > 14) throw new Fail(400, 'Frei geht von 6 Tagen zurück bis 14 Tage voraus');
     if (q.get("select id from entries where task_id = 'frei' and member_id = ? and period = ? and status = 'done'", m.id, L.dKey(d))) throw new Fail(409, `${m.name} hat an dem Tag schon frei`);
-    points = L.goalOf({ settings: settings(), tage: tageMap() }, m, d) || 1; period = L.dKey(d); after_at = d.toISOString(); title = reason || 'Freier Tag';
-    notify(m.id, 'Du hast frei!', `${dayText(d)} ${title}`);
-    text = `hat ${m.name} am ${dayText(d)} frei gegeben`;
+    // Freie Tage gelten erst, wenn alle Admins zugestimmt haben
+    return vorschlagen(me, { art: 'frei', member_id: m.id, text: `${m.name} hat ${dayText(d)} frei${reason ? ` („${reason}“)` : ''}`, daten: { member_id: m.id, day: L.dKey(d), title: reason || 'Freier Tag' } });
   } else if (kind === 'bonus' || kind === 'warn') {
     if (!reason) throw new Fail(400, 'Bitte einen Grund angeben');
     const n = int(body.points, 1, 50, kind === 'bonus' ? 5 : 3);
@@ -530,37 +530,58 @@ on('POST', '/api/entries/reward', 'admin', ({ body, me }) => {
   insert('entries', { id, task_id: kind, title, member_id: m.id, period, slot: id, status: 'done', points, after_at, created_at: iso, created_by: me.id, helpers: [] });
   addLog(me, text, [{ t: 'entries', id, patch: { status: 'rejected' } }]);
   emitEntry(id);
-  if (kind === 'frei' && period === L.dKey(new Date())) freeUp(m.id); // heute frei: die Dienste gehen an die anderen
+});
+/** Freier Tag, nachdem alle Admins zugestimmt haben. */
+wennAngenommen('frei', ({ member_id, day, title }, wer) => {
+  const m = out('members', member(member_id)), d = L.fromKey(day);
+  if (q.get("select id from entries where task_id = 'frei' and member_id = ? and period = ? and status = 'done'", m.id, day)) return;
+  const id = randomUUID();
+  insert('entries', { id, task_id: 'frei', title, member_id: m.id, period: day, slot: id, status: 'done', points: L.goalOf({ settings: settings(), tage: tageMap() }, m, d) || 1, after_at: d.toISOString(), created_at: now(), created_by: wer.id, helpers: [] });
+  notify(m.id, 'Du hast frei!', `${dayText(d)} ${title}`);
+  addLog(wer, `hat ${m.name} am ${dayText(d)} frei gegeben (alle Admins dafür)`, [{ t: 'entries', id, patch: { status: 'rejected' } }]);
+  emitEntry(id);
+  if (day === L.dKey(new Date())) freeUp(m.id); // heute frei: die Dienste gehen an die anderen
 });
 
 // ---------- Krank melden ----------
 /**
  * Krank melden: jeder für sich selbst, Admins auch für andere. Ab heute 1 bis 3 Tage. Zählt wie ein freier Tag
- * (Vermerk „krank“): Die Dienste gehen an die anderen, die Serie bleibt stehen. Die Admins bekommen Bescheid und
- * können es im Protokoll zurücknehmen. „Wieder gesund“ nimmt die Tage ab morgen zurück.
+ * (Vermerk „krank“): Die Dienste gehen an die anderen, die Serie bleibt stehen. Seit 11.12.2026 gilt es erst, wenn
+ * alle Admins zugestimmt haben (Abstimmung). Im Protokoll lässt es sich zurücknehmen. „Wieder gesund“ nimmt die
+ * Tage ab morgen zurück.
  */
 const spanText = ds => (ds.length === 1 ? dayText(ds[0]) : `${dayText(ds[0])} bis ${dayText(ds.at(-1))}`);
 on('POST', '/api/krank', 'member', ({ body, me }) => {
   const other = body.member_id && body.member_id !== me.id;
   if (other && me.role !== 'admin') throw new Fail(403, 'Krank melden kannst du nur dich selbst');
   const m = out('members', member(other ? body.member_id : me.id)), days = int(body.days, 1, L.KRANK_TAGE, 1);
-  const today = L.noon(), st = { settings: settings(), tage: tageMap() }, made = [], undo = [];
+  const today = L.noon(), keys = [];
   for (let i = 0; i < days; i++) {
-    const d = L.noon(today, -i), k = L.dKey(d);
+    const k = L.dKey(L.noon(today, -i));
+    if (!q.get("select id from entries where task_id = 'frei' and member_id = ? and period = ? and status = 'done'", m.id, k)) keys.push(k);
+  }
+  if (!keys.length) throw new Fail(409, 'Für diese Tage ist schon frei oder krank eingetragen');
+  const span = spanText(keys.map(L.fromKey));
+  const r = vorschlagen(me, { art: 'krank', member_id: m.id, text: `${m.name} ist krank: ${span}`, daten: { member_id: m.id, tage: keys } });
+  return { ...r, days: keys };
+});
+/** Krankmeldung, nachdem alle Admins zugestimmt haben. */
+wennAngenommen('krank', ({ member_id, tage }, wer) => {
+  const m = out('members', member(member_id)), today = L.noon(), st = { settings: settings(), tage: tageMap() }, made = [], undo = [];
+  for (const k of tage) {
+    const d = L.fromKey(k);
     if (q.get("select id from entries where task_id = 'frei' and member_id = ? and period = ? and status = 'done'", m.id, k)) continue;
     const id = randomUUID();
-    insert('entries', { id, task_id: 'frei', title: 'Krank', note: 'krank', member_id: m.id, period: k, slot: id, status: 'done', points: L.goalOf(st, m, d) || 1, after_at: d.toISOString(), created_at: now(), created_by: me.id, helpers: [] });
+    insert('entries', { id, task_id: 'frei', title: 'Krank', note: 'krank', member_id: m.id, period: k, slot: id, status: 'done', points: L.goalOf(st, m, d) || 1, after_at: d.toISOString(), created_at: now(), created_by: wer.id, helpers: [] });
     emitEntry(id);
     made.push(d);
     undo.push({ t: 'entries', id, patch: { status: 'rejected' } });
   }
-  if (!made.length) throw new Fail(409, 'Für diese Tage ist schon frei oder krank eingetragen');
+  if (!made.length) return;
   const span = spanText(made);
-  addLog(me, other ? `hat ${m.name} krank gemeldet: ${span}` : `hat sich krank gemeldet: ${span}`, undo);
-  notify(admins().filter(x => x !== me.id && x !== m.id), `${m.name} ist krank 🤒`, `${span}. Die Dienste gehen an die anderen.`);
-  if (other) notify(m.id, 'Gute Besserung 🤒', `Du bist krank gemeldet: ${span}. Deine Dienste machen die anderen.`);
+  addLog(wer, `${wer.id === m.id ? 'hat sich' : `hat ${m.name}`} krank gemeldet: ${span} (alle Admins dafür)`, undo);
+  notify(m.id, 'Gute Besserung 🤒', `Krankmeldung gilt: ${span}. Deine Dienste machen die anderen.`);
   if (made.some(d => L.dKey(d) === L.dKey(today))) freeUp(m.id); // heute krank: die Dienste gehen an die anderen
-  return { days: made.map(L.dKey) };
 });
 on('POST', '/api/gesund', 'member', ({ body, me }) => {
   const other = body.member_id && body.member_id !== me.id;
@@ -636,6 +657,12 @@ on('POST', '/api/announce', 'admin', ({ body, me }) => {
 });
 
 // ---------- Admin: Familie, Regeln, Einladung, Protokoll ----------
+/** Was an einer Person zu den Regeln gehört und nur per Abstimmung aller Admins geändert wird. */
+const PERSON_REGEL = { role: 'Rolle', active: 'aktiv', w_weekday: 'Pensum Mo–Fr', w_weekend: 'Pensum Wochenende', ziel_min: 'eigenes Mindestziel', away_from: 'abwesend ab', away_to: 'abwesend bis' };
+const norm = v => (v === true ? 1 : v === false ? 0 : v ?? null);
+const wertText = (k, v) => (k === 'role' ? L.ROLES[v] || v : k === 'active' ? (norm(v) ? 'ja' : 'nein (pausiert)') : v == null || v === '' ? 'keins' : typeof v === 'number' ? String(v).replace('.', ',') : String(v));
+const personText = (old, ch) => Object.entries(ch).map(([k, v]) => `${PERSON_REGEL[k] || k} ${wertText(k, old?.[k])} → ${wertText(k, v)}`).join(', ');
+const lastAdmin = (id, f) => f.role !== 'admin' || f.active === false || f.active === 0 ? !q.get("select id from members where role = 'admin' and active = 1 and id <> ?", id) : false;
 on('PUT', '/api/members/:id', 'admin', ({ p, body, me }) => {
   if (!isId(p.id)) throw new Fail(400, 'Ungültige Kennung');
   const old = row('members', p.id);
@@ -647,13 +674,34 @@ on('PUT', '/api/members/:id', 'admin', ({ p, body, me }) => {
     ziel_min: int(body.ziel_min, 0, 50, null),
   };
   if (!f.name) throw new Fail(400, 'Der Name fehlt');
-  if (old?.role === 'admin' && (f.role !== 'admin' || !f.active) && !q.get("select id from members where role = 'admin' and active = 1 and id <> ?", p.id)) throw new Fail(400, 'Mindestens eine Person muss Admin bleiben');
-  if (old) patch('members', p.id, f);
-  else { insert('members', { id: p.id, ...f, sort: (q.get('select max(sort) as m from members').m ?? 0) + 1 }); fixDays(); }
-  if (old && (old.role !== f.role || !f.active)) dropStreams(p.id);
-  addLog(me, old ? `hat die Einstellungen von ${f.name} geändert` : `hat ${f.name} hinzugefügt`);
-  emit('members', row('members', p.id));
-  if (old && (!f.active || L.isAway(f, new Date()))) freeUp(p.id); // heute nicht da: die Dienste gehen an die anderen
+  if (!old) {
+    if (f.role === 'admin') throw new Fail(400, 'Neue Personen bitte erst ohne Admin-Rechte anlegen. Admin wird man per Abstimmung aller Admins.');
+    insert('members', { id: p.id, ...f, sort: (q.get('select max(sort) as m from members').m ?? 0) + 1 }); fixDays();
+    addLog(me, `hat ${f.name} hinzugefügt`);
+    emit('members', row('members', p.id));
+    return;
+  }
+  // Pensum, Rolle, Pause und Abwesenheit sind Regeln: die gelten erst, wenn alle Admins zugestimmt haben
+  const ch = {}, rest = { ...f };
+  for (const k of Object.keys(PERSON_REGEL)) { delete rest[k]; if (norm(old[k]) !== norm(f[k])) ch[k] = f[k]; }
+  if (old.role === 'admin' && lastAdmin(p.id, { role: ch.role ?? old.role, active: ch.active ?? old.active })) throw new Fail(400, 'Mindestens eine Person muss Admin bleiben');
+  if (['name', 'emoji', 'waschtag', 'titel'].some(k => norm(old[k]) !== norm(rest[k]))) {
+    patch('members', p.id, rest);
+    addLog(me, `hat die Einstellungen von ${f.name} geändert`);
+    emit('members', row('members', p.id));
+  }
+  if (Object.keys(ch).length) return vorschlagen(me, { art: 'person', member_id: p.id, text: `${f.name}: ${personText(old, ch)}`, daten: { id: p.id, set: ch } });
+});
+/** Pensum, Rolle, Pause oder Abwesenheit einer Person, nachdem alle Admins zugestimmt haben. */
+wennAngenommen('person', ({ id, set }, wer) => {
+  const old = member(id);
+  if (old.role === 'admin' && lastAdmin(id, { role: set.role ?? old.role, active: set.active ?? old.active })) throw new Fail(400, 'Mindestens eine Person muss Admin bleiben');
+  patch('members', id, set);
+  if ('role' in set || set.active === false) dropStreams(id);
+  addLog(wer, `hat bei ${old.name} geändert: ${personText(old, set)} (alle Admins dafür)`);
+  emit('members', row('members', id));
+  const m = out('members', row('members', id));
+  if (!m.active || L.isAway(m, new Date())) freeUp(id); // heute nicht da: die Dienste gehen an die anderen
 });
 on('DELETE', '/api/members/:id', 'admin', ({ p, me }) => {
   const m = member(p.id);
@@ -689,6 +737,14 @@ function checkBereich(m, taskId) {
   const t = taskId && row('tasks', taskId);
   if (t && !L.darfBereich(settings(), m.id, t.room)) throw new Fail(400, `${m.name} bekommt keine Dienste im Bereich ${t.room} (Regel unter Verwaltung → Regeln)`);
 }
+/** Die Regeln (alles unter Verwaltung › Regeln außer den Raum-Symbolen) ändern sich nur per Abstimmung aller Admins. */
+const REGEL_TEXT = { tagesziel: 'Tagesziel', ziel_gross: 'Mindestziel Erwachsene', ziel_klein: 'Mindestziel Kinder', min_minutes: 'Mindestzeit zwischen den Fotos', koch_regel: '„Wer kocht, räumt auf“', review_first: 'Punkte erst nach dem Prüfen', erinnerung: 'Erinnerungen', dienste: 'Dienstplan', extras_sperre: 'Extras erst nach den Diensten', claude_aktiv: 'Claude', claude_prueft: 'Claude prüft Fotos' };
+const an = v => (v === true ? 'an' : v === false ? 'aus' : String(v ?? '-'));
+function regelnText(s, set, personen) {
+  const bits = Object.entries(set).map(([k, v]) => `${REGEL_TEXT[k] || k} ${an(s[k])} → ${an(v)}`);
+  for (const [id, r] of Object.entries(personen)) bits.push(`Dienstplan-Regel ${nameOf(id)}: ${L.dienstRegelText({ dienst_regeln: { [id]: r } }, id) || 'keine Sonderregel'}`);
+  return `Regeln ändern: ${bits.join('; ')}`;
+}
 on('PUT', '/api/settings', 'admin', ({ body, me }) => {
   const s = settings(), rooms = {};
   for (const [k, v] of Object.entries(body.rooms && typeof body.rooms === 'object' ? body.rooms : s.rooms || {}).slice(0, 60)) rooms[str(k, 40)] = str(v, 30);
@@ -700,10 +756,29 @@ on('PUT', '/api/settings', 'admin', ({ body, me }) => {
     claude_aktiv: body.claude_aktiv ?? s.claude_aktiv ? true : false, claude_prueft: body.claude_prueft ?? s.claude_prueft ? true : false,
     dienst_regeln: cleanRegeln(body.dienst_regeln, s.dienst_regeln),
   };
+  const set = {}, personen = {}, same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  for (const k of Object.keys(REGEL_TEXT)) if (!same(next[k], s[k])) set[k] = next[k];
+  const alt = s.dienst_regeln || {};
+  for (const id of new Set([...Object.keys(alt), ...Object.keys(next.dienst_regeln)])) if (!same(next.dienst_regeln[id], alt[id])) personen[id] = next.dienst_regeln[id] ?? null;
+  // Raum-Symbole gehören nicht zu den Regeln: die gelten sofort
+  if (!same(rooms, s.rooms)) {
+    const keep = { ...s, rooms };
+    delete keep.plan_start;
+    setMeta('settings', keep);
+    emitSettings(settings());
+  }
+  if (Object.keys(set).length || Object.keys(personen).length) return vorschlagen(me, { art: 'regeln', member_id: me.id, text: regelnText(s, set, personen), daten: { set, personen } });
+});
+/** Regeln, nachdem alle Admins zugestimmt haben. Dienstplan-Regeln nur für die Personen, um die es ging. */
+wennAngenommen('regeln', ({ set, personen }, wer, a) => {
+  const s = settings(), dr = { ...(s.dienst_regeln || {}) };
+  for (const [id, r] of Object.entries(personen || {})) if (r) dr[id] = r; else delete dr[id];
+  const next = { ...s, ...set, dienst_regeln: dr };
+  delete next.plan_start;
   setMeta('settings', next);
   if (next.dienste && !s.dienste) { setMeta('plan_start', null); initPlan(); ensurePlan(); } // wieder eingeschaltet: neu beginnen
   if (!next.dienste && s.dienste) takeBack(); // ausgeschaltet: Unangefangenes von heute wieder einsammeln
-  addLog(me, next.dienste !== s.dienste ? `hat den Dienstplan ${next.dienste ? 'eingeschaltet' : 'ausgeschaltet'}` : 'hat die Regeln geändert');
+  addLog(wer, `hat die Regeln geändert (alle Admins dafür): ${a.reason.replace(/^Regeln ändern: /, '')}`);
   emitSettings(settings());
 });
 const doorUntil = () => { const d = getMeta('v1_door'); return d && d.until > now() ? d.until : null; };
@@ -715,10 +790,20 @@ on('POST', '/api/invite/renew', 'admin', ({ me }) => {
   addLog(me, 'hat einen neuen Einladungslink erzeugt (der alte gilt nicht mehr)');
   return { code, v1_until: null };
 });
+/** Würde das Zurücknehmen einen freien Tag oder eine Krankmeldung wieder gelten lassen oder Pensum, Rolle usw. ändern? */
+function brauchtAbstimmung(op) {
+  const cur = row(op.t, op.id), next = op.restore || (op.patch && cur ? { ...cur, ...op.patch } : null);
+  if (!next || op.del) return false;
+  if (op.t === 'entries') return next.task_id === 'frei' && next.status === 'done' && !(cur?.task_id === 'frei' && cur.status === 'done' && cur.period === next.period && cur.member_id === next.member_id);
+  if (op.t === 'members') return Object.keys(PERSON_REGEL).some(k => k in next && norm(next[k]) !== norm(cur?.[k]));
+  if (op.t === 'antraege') return next.kind === 'abstimmung' || cur?.kind === 'abstimmung';
+  return false;
+}
 on('POST', '/api/log/:id/undo', 'admin', ({ p }) => {
   const l = need('log', +p.id);
   if (!l.undo || l.undone) throw new Fail(409, 'Lässt sich nicht (mehr) zurücknehmen');
   const ops = JSON.parse(l.undo);
+  if (ops.some(brauchtAbstimmung)) throw new Fail(409, 'Freie Tage, Krankmeldungen, Pensum und Rollen gelten nur, wenn alle Admins zustimmen. Bitte neu beantragen, dann wird abgestimmt.');
   for (const op of ops) {
     if (op.restore) continue; // ganze alte Zeile zurückschreiben (Änderungen von Claude an der Datenbank)
     const cur = row(op.t, op.id);
