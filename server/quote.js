@@ -66,7 +66,7 @@ export function strafe(e, punkte, grund, { melden = true } = {}) {
   const id = randomUUID(), iso = now();
   insert('entries', { id, task_id: 'warn', title: grund, member_id: e.member_id, period: L.dKey(new Date()), slot: id, status: 'done', points: -punkte, note: 'strafe:' + e.id, after_at: iso, created_at: iso, created_by: L.SYSTEM.id, helpers: [] });
   emit('entries', row('entries', id));
-  if (melden) notify(e.member_id, `−${punkte} Punkte`, grund);
+  if (melden) notify(e.member_id, 'Kostet Gold', grund);
   return id;
 }
 /** Strafen zu einem Eintrag zurücknehmen (z. B. Urteil auf „Passt“ geändert). Gibt die Kennungen zurück. */

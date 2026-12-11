@@ -71,7 +71,7 @@
     <div class="btns3">
       <button class="btn ok" disabled={busy} onclick={() => verdict('ok')}><Icon name="check" size={16} />Passt</button>
       <button class="btn warn" disabled={busy} onclick={() => (asking = true)}><Icon name="rotate-ccw" size={16} />Teilweise</button>
-      <button class="btn bad" disabled={busy} onclick={() => confirm(`Ablehnen? ${mName(cur.member_id)} verliert die Punkte und die Aufgabe ist wieder offen.`) && verdict('reject')}><Icon name="x" size={16} />Ablehnen</button>
+      <button class="btn bad" disabled={busy} onclick={() => confirm(`Ablehnen? ${mName(cur.member_id)} verliert Gold und die Aufgabe ist wieder offen.`) && verdict('reject')}><Icon name="x" size={16} />Ablehnen</button>
     </div>
     <p class="hint">Teilweise: nur halb gemacht. Geht mit Hinweis zurück und zählt in der Quote halb, bis nachgebessert ist. Ablehnen: gar nicht gemacht, Punkte weg, zählt in der Quote als nicht erledigt.</p>
     {#if !only && G.queue.length > 1}<button class="link" onclick={allOk}><Icon name="check-check" size={14} />Alle {G.queue.length} passen</button>{/if}

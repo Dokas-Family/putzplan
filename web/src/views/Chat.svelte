@@ -20,7 +20,7 @@
   const own = $derived(target === S.meId);
   const msgs = $derived(S.chat.filter(m => m.member_id === target));
   const busy = $derived(!!S.chatBusy[target]?.busy);
-  const SUGGEST = ['Was muss ich heute noch machen?', 'Wie viele Punkte hab ich diese Woche?', 'Ich hab mehr gemacht als eingetragen', 'Wie funktioniert der Dienstplan?'];
+  const SUGGEST = ['Was muss ich heute noch machen?', 'Wie viel Gold hab ich diese Woche?', 'Ich hab mehr gemacht als eingetragen', 'Wie funktioniert der Dienstplan?'];
 
   async function load(id) {
     loaded = false;
@@ -153,7 +153,7 @@
         <div class="cm claude">
           <span class="cav sys">✨</span>
           <div class="cbub">
-            <p>Hi {G.me.name}! Ich bin Claude. Frag mich alles rund um den Putzplan: Punkte, Dienste, wer was gemacht hat.</p>
+            <p>Hi {G.me.name}! Ich bin Claude. Frag mich alles rund um den Putzplan: Ringe, Gold, Dienste, wer was gemacht hat.</p>
             <p>Mehr gemacht als eingetragen? Schick ein Foto, dann gibt es vielleicht einen kleinen Bonus. Größeres gebe ich als Antrag an Dorina und Felix weiter.</p>
           </div>
         </div>

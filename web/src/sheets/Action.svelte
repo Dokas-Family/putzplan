@@ -6,10 +6,10 @@
   let { kind, member = null, task = null, close } = $props();
   // svelte-ignore state_referenced_locally
   const K = {
-    bonus: { title: 'Belohnung geben', btn: 'ok', pts: 5, label: 'Warum?', ph: 'z. B. Ohne Meckern die Küche gerettet', go: 'Belohnen' },
-    warn: { title: 'Abmahnung', btn: 'bad', pts: 3, label: 'Warum?', ph: 'z. B. Töpfe wieder stehen gelassen', go: 'Abmahnen' },
+    bonus: { title: 'Gold geben', btn: 'ok', pts: 6, label: 'Warum?', ph: 'z. B. Ohne Meckern die Küche gerettet', go: 'Gold geben' },
+    warn: { title: 'Abmahnung', btn: 'bad', pts: 6, label: 'Warum?', ph: 'z. B. Töpfe wieder stehen gelassen', go: 'Abmahnen' },
     frei: { title: 'Frei geben', btn: 'info', when: true, label: 'Warum? (optional)', ph: 'z. B. Hat gestern die ganze Küche alleine gemacht', go: 'Frei geben' },
-    assign: { title: 'Aufgabe zuweisen', btn: '', pts: 3, label: 'Aufgabe', ph: 'Was ist zu tun?', go: 'Zuweisen' },
+    assign: { title: 'Aufgabe zuweisen', btn: '', pts: 4, label: 'Aufgabe', ph: 'Was ist zu tun?', go: 'Zuweisen' },
     durchsage: { title: 'Durchsage an alle', btn: '', all: true, label: 'Nachricht', ph: 'z. B. Um 17 Uhr kommt Besuch, bitte Wohnzimmer!', go: 'Senden' },
   }[kind];
   // svelte-ignore state_referenced_locally
@@ -27,7 +27,7 @@
     if (!ok) return;
     if (res?.abstimmung && !res.angenommen) { toast(voteMsg(res), 5000); return close(true); }
     if (kind === 'bonus') rain('⭐🌟🏆💖');
-    toast({ bonus: `${mName(who)} bekommt +${pts} Punkte`, warn: `Abmahnung an ${mName(who)} (−${pts} P)`, frei: `${mName(who)} hat ${['heute', 'morgen', 'übermorgen'][when]} frei`, assign: `${mName(who)} hat es jetzt auf der Liste`, durchsage: 'Durchsage ist raus' }[kind]);
+    toast({ bonus: `${mName(who)} bekommt Gold`, warn: `Abmahnung an ${mName(who)}, kostet Gold`, frei: `${mName(who)} hat ${['heute', 'morgen', 'übermorgen'][when]} frei`, assign: `${mName(who)} hat es jetzt auf der Liste`, durchsage: 'Durchsage ist raus' }[kind]);
     close(true);
   }
 </script>
@@ -42,7 +42,7 @@
 {#if K.when}
   <p class="f">Wann?</p>
   <div class="pick">{#each ['Heute', 'Morgen', 'Übermorgen'] as w, i (w)}<button class:on={when === i} onclick={() => (when = i)}>{w}</button>{/each}</div>
-  <p class="hint">An dem Tag ist das Tagesziel automatisch geschafft, die Serie bleibt.</p>
+  <p class="hint">An dem Tag zählen keine Dienste, die Serie bleibt.</p>
 {/if}
 {#if task}
   <p class="f">Aufgabe</p>
@@ -50,12 +50,8 @@
   <p class="hint" style="margin-top:0">Steht danach bei der Person unter „Meins“ und ist für die anderen vergeben.</p>
 {:else}
   {#if K.pts}
-    <p class="f">Punkte</p>
-    <div class="step">
-      <button class="btn sec sm" onclick={() => (pts = Math.max(1, pts - 1))} aria-label="weniger">−</button>
-      <b>{kind === 'warn' ? '−' : '+'}{pts}</b>
-      <button class="btn sec sm" onclick={() => (pts = Math.min(kind === 'assign' ? 30 : 50, pts + 1))} aria-label="mehr">+</button>
-    </div>
+    <p class="f">{kind === 'assign' ? 'Wie groß ist die Aufgabe?' : kind === 'warn' ? 'Wie viel Gold kostet es?' : 'Wie viel Gold?'}</p>
+    <div class="pick">{#each (kind === 'assign' ? [[2, 'Klein, ~10 Min'], [4, 'Mittel, ~20 Min'], [8, 'Groß, ~40 Min']] : [[3, 'Wenig'], [6, 'Mittel'], [12, 'Viel']]) as [v, l] (v)}<button class:on={pts === v} onclick={() => (pts = v)}>{l}</button>{/each}</div>
   {/if}
   <label class="f" for="a-text">{K.label}</label>
   <input id="a-text" class="inp" bind:value={text} maxlength="160" placeholder={K.ph} onkeydown={e => e.key === 'Enter' && go()} />

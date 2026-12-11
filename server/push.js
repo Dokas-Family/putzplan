@@ -57,7 +57,7 @@ function hourly(d) {
     const ix = buildIndex(st);
     for (const m of active) {
       const goal = goalOf(st, m, d), p = dayPoints(ix, m.id, d);
-      if (goal > 0 && p < goal) notify(m.id, p === 0 ? 'Noch nichts gemacht heute?' : 'Fast geschafft!', `Noch ${goal - p} Punkte bis zu deinem Tagesziel. Such dir was aus!`);
+      if (goal > 0 && p < goal) notify(m.id, p === 0 ? 'Noch nichts gemacht heute?' : 'Fast geschafft!', `Dein Ring ist noch nicht voll. Such dir was aus!`);
     }
   }
 }

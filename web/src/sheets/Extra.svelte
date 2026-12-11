@@ -25,14 +25,14 @@
 {/if}
 {#if mode === 'extra' && G.extrasLocked}
   <p class="strip c-warn"><Icon name="lock" size={16} />Erst deine Dienste, dann Extras. Noch {G.myOpen.length} offen.</p>
-  <p class="sub">Wenn deine Dienste erledigt sind, kannst du hier eigenen Dreck eintragen und 2 Extra-Punkte kassieren.</p>
+  <p class="sub">Wenn deine Dienste erledigt sind, kannst du hier eigenen Dreck eintragen und dir Gold holen.</p>
 {:else if mode === 'extra'}
-  <p class="sub">Irgendwo Dreck gesehen? Vorher- und Nachher-Foto machen und 2 Extra-Punkte kassieren.</p>
+  <p class="sub">Irgendwo Dreck gesehen? Vorher- und Nachher-Foto machen und dir Gold holen.</p>
   <label class="f" for="x-title">Was machst du weg?</label>
   <!-- svelte-ignore a11y_autofocus -->
   <input id="x-title" class="inp" bind:value={title} maxlength="120" autofocus placeholder="z. B. Fleck an der Küchentür wischen" onkeydown={e => e.key === 'Enter' && go()} />
 {:else}
-  <p class="sub">Wer kocht, räumt auf: Diese Person bekommt „Töpfe, Pfannen & Herd sauber machen“ als Dienst (+3 Punkte).</p>
+  <p class="sub">Wer kocht, räumt auf: Diese Person bekommt „Töpfe, Pfannen & Herd sauber machen“ als Dienst.</p>
   <p class="f">Gekocht hat:</p>
   <div class="pick">
     {#each G.active as m (m.id)}<button class:on={cook === m.id} onclick={() => (cook = m.id)}>{m.emoji} {m.name}</button>{/each}

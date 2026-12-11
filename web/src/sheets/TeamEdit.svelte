@@ -10,7 +10,7 @@
   const owner = $derived(e?.member_id === S.meId);
   async function out(who) {
     const self = who === S.meId;
-    if (!confirm(self ? 'Du warst doch nicht dabei? Dann bist du raus und bekommst keine Punkte dafür.' : `${mName(who)} aus dem Team nehmen? Die Punkte teilen sich dann neu auf.`)) return;
+    if (!confirm(self ? 'Du warst doch nicht dabei? Dann bist du raus und bekommst kein Gold dafür.' : `${mName(who)} aus dem Team nehmen? Die Punkte teilen sich dann neu auf.`)) return;
     if (await tryDo(() => post(`/entries/${id}/remove-helper`, { member_id: who }))) { toast(self ? 'Du bist raus.' : `${mName(who)} ist raus.`); if (self) close(); }
   }
   const decide = (who, accept) => tryDo(() => post(`/entries/${id}/pending`, { member_id: who, accept }));
@@ -39,5 +39,5 @@
       </div>
     {/each}
   </div>
-  <p class="hint">Herausnehmen geht bis 24 Stunden nach dem Abhaken. Die Punkte teilen sich danach automatisch neu auf.</p>
+  <p class="hint">Herausnehmen geht bis 24 Stunden nach dem Abhaken. Das Gold teilt sich danach automatisch neu auf.</p>
 {/if}

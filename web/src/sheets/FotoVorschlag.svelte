@@ -33,7 +33,7 @@
     busy = false;
     if (!done) return;
     rain(G.me?.rain || DEFAULT_RAIN);
-    toast(G.admin ? `Gespeichert: +${res.points} Punkte` : `+${res.points} Punkte. Die Admins schauen noch drüber.`, 3500);
+    toast(G.admin ? 'Gespeichert, das gibt Gold' : 'Gespeichert, das gibt Gold. Die Admins schauen noch drüber.', 3500);
     close(true);
   }
 </script>
@@ -61,7 +61,7 @@
     {#if G.admin}
       <p class="f">Raum</p>
       <div class="pick">{#each [...new Set([...rooms, 'Extra'])] as r (r)}<button class:on={room === r} onclick={() => (room = r)}><Icon name={roomOf(r, S.settings).icon} size={15} /> {r}</button>{/each}</div>
-      <p class="f">Punkte</p>
+      <p class="f">Wert fürs Gold</p>
       <div class="step">
         <button class="btn sec sm" onclick={() => (points = Math.max(1, points - 1))} aria-label="weniger">−</button>
         <b>+{points}</b>
@@ -71,11 +71,10 @@
     {:else if ok}
       <div class="fv-card">
         <span>Raum <b>{v.raum}</b></span>
-        <span>Punkte <b>+{v.punkte}</b></span>
       </div>
       <p class="hint">Den Vorschlag schauen sich die Admins noch an. Passt etwas nicht, können sie es ändern.</p>
     {:else}
-      <p class="hint">Dafür gibt es die üblichen +2 Extra-Punkte. Die Admins schauen noch drüber. Du kannst auch ein neues Nachher-Foto machen.</p>
+      <p class="hint">Dafür gibt es Gold. Die Admins schauen noch drüber. Du kannst auch ein neues Nachher-Foto machen.</p>
     {/if}
     <button class="btn wide ok" style="margin-top:14px" disabled={busy} onclick={save}><Icon name="check" size={16} />Speichern</button>
     {#if !ok}<button class="btn wide sec" style="margin-top:8px" onclick={() => close('nochmal')}><Icon name="camera" size={16} />Neues Nachher-Foto</button>{/if}

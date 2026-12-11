@@ -358,7 +358,7 @@ on('POST', '/api/foto/:id/anpassen', 'admin', ({ p, body, me }) => {
   if (aufsicht(me) && L.involved(e, me.id) && points > e.points) return freigabe(me, 'POST', `/api/foto/${e.id}/anpassen`, { title, points }, `${me.name} setzt die eigene Foto-Aufgabe „${e.title}“ von ${e.points} auf ${points} P`);
   patch('entries', e.id, { title, points });
   addLog(me, `hat die Foto-Aufgabe von ${nameOf(e.member_id)} angepasst: „${title}“, ${points} P (vorher „${e.title}“, ${e.points} P)`, [{ t: 'entries', id: e.id, patch: { title: e.title, points: e.points } }]);
-  if (points !== e.points) notify(e.member_id, 'Foto-Aufgabe angepasst', `${title}: jetzt ${points} Punkte`);
+  if (points !== e.points) notify(e.member_id, 'Foto-Aufgabe angepasst', `${title}: der Wert fürs Gold ist angepasst`);
   emitEntry(e.id);
 });
 on('DELETE', '/api/entries/:id', 'member', ({ p, me }) => {
@@ -373,6 +373,19 @@ on('DELETE', '/api/entries/:id', 'member', ({ p, me }) => {
   }
   remove('entries', e.id);
   emitDel('entries', e.id);
+});
+
+// ---------- Joker (Felix, 11.12.2026): für jede goldene Woche einer, damit gibt man einen Dienst ab, ohne dass er zählt ----------
+on('POST', '/api/entries/:id/joker', 'member', ({ p, me }) => {
+  const e = entry(p.id);
+  if (e.member_id !== me.id || !L.isDuty(e)) throw new Fail(403, 'Einen Joker setzt man nur für eigene Dienste ein');
+  if (e.status !== 'todo') throw new Fail(409, 'Der Dienst ist schon angefangen oder erledigt');
+  nichtGesperrt(me, 'Joker einsetzen');
+  const st = logicState(), n = L.joker(st, me.id, new Date());
+  if (n < 1) throw new Fail(400, 'Du hast gerade keinen Joker. Einen gibt es für jede Woche, in der du alle Dienste geschafft hast.');
+  patch('entries', e.id, { status: 'rejected', note: 'joker' });
+  addLog(me, `setzt einen Joker für „${e.title}“ ein (zählt nicht in der Quote, noch ${n - 1} Joker übrig). Der Dienst ist jetzt frei für alle.`, [{ t: 'entries', id: e.id, patch: { status: 'todo', note: e.note } }]);
+  return emitEntry(e.id);
 });
 
 // ---------- Punktekonto und freier Tag der Wochensieger ----------
@@ -533,7 +546,7 @@ on('POST', '/api/entries/:id/review', 'admin', ({ p, body, me }) => {
     const note = str(body.note, 200);
     patch('entries', e.id, { review: 'nach', review_note: note || null });
     const n = Math.ceil(punkteVon(e) / 2), sid = strafe(e, n, `Nur teilweise: ${e.title}`, { melden: false });
-    notify(team, `Nur teilweise gemacht (−${n} Punkte)`, `${e.title}${note ? ': ' + note : ''}. Zählt in deiner Quote nur halb, bis du nachbesserst (neues Foto).`);
+    notify(team, 'Nur teilweise gemacht', `${e.title}${note ? ': ' + note : ''}. Kostet Gold und zählt in deinem Ring nur halb, bis du nachbesserst (neues Foto).`);
     addLog(me, `hat „${e.title}“ von ${who} als nur teilweise gemacht zurückgegeben: −${n} P Strafe, zählt in der Quote halb, bis nachgebessert${note ? ': ' + note : ''}`, [{ t: 'entries', id: e.id, patch: before }, ...weg, ...(sid ? [{ t: 'entries', id: sid, patch: { status: 'rejected' } }] : [])]);
   } else if (body.verdict === 'reject') {
     patch('entries', e.id, { status: 'rejected', note: 'abgelehnt' });
@@ -541,7 +554,7 @@ on('POST', '/api/entries/:id/review', 'admin', ({ p, body, me }) => {
     if (tk) einmalAus(out('tasks', tk), true);
     strafenWeg(e.id); // „teilweise“ von vorher zählt nicht doppelt
     const n = punkteVon(e), sid = strafe(e, n, `Abgelehnt, nicht gemacht: ${e.title}`, { melden: false });
-    notify(team, `Abgelehnt (−${e.points + n} Punkte)`, `„${e.title}“ wurde abgelehnt: die Punkte sind weg und ${n} Strafpunkte dazu. Die Aufgabe ist wieder offen.`);
+    notify(team, 'Abgelehnt', `„${e.title}“ wurde abgelehnt. Das kostet Gold, die Aufgabe ist wieder offen.`);
     addLog(me, `hat „${e.title}“ von ${who} abgelehnt (−${e.points} P, dazu −${n} P Strafe)`, [{ t: 'entries', id: e.id, patch: { status: 'done', note: null } }, ...(sid ? [{ t: 'entries', id: sid, patch: { status: 'rejected' } }] : [])]);
   } else throw new Fail(400, 'Unbekanntes Urteil');
   emitEntry(e.id);
@@ -568,7 +581,7 @@ on('POST', '/api/entries/reward', 'admin', ({ body, me }) => {
     const n = int(body.points, 1, 50, kind === 'bonus' ? 5 : 3);
     points = kind === 'bonus' ? n : -n;
     if (kind === 'bonus' && aufsicht(me) && m.id === me.id) return freigabe(me, 'POST', '/api/entries/reward', body, `${me.name} bekommt +${n} P: „${reason}“`);
-    notify(m.id, kind === 'bonus' ? 'Belohnung!' : 'Abmahnung', kind === 'bonus' ? `+${n} Punkte: ${reason}` : `${reason} (−${n} Punkte)`);
+    notify(m.id, kind === 'bonus' ? 'Belohnung!' : 'Abmahnung', kind === 'bonus' ? `Extra Gold: ${reason}` : `${reason} (kostet Gold)`);
     text = kind === 'bonus' ? `hat ${m.name} belohnt: +${n} P „${reason}“` : `hat ${m.name} abgemahnt: −${n} P „${reason}“`;
   } else throw new Fail(400, 'Unbekannte Art');
   insert('entries', { id, task_id: kind, title, member_id: m.id, period, slot: id, status: 'done', points, after_at, created_at: iso, created_by: me.id, helpers: [] });

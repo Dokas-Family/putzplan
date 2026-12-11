@@ -76,10 +76,10 @@
 {/if}
 
 <div class="row" style="gap:12px">
-  <div class="grow"><label class="f" for="t-pts">Punkte</label><input id="t-pts" class="inp" type="number" min="1" max="30" bind:value={f.points} /></div>
+  <div class="grow"><label class="f" for="t-pts">Wert</label><input id="t-pts" class="inp" type="number" min="1" max="30" bind:value={f.points} /></div>
   <div class="grow"><label class="f" for="t-min">Dauer (Minuten)</label><input id="t-min" class="inp" type="number" min="1" max="240" bind:value={f.minutes} /></div>
 </div>
-<p class="hint" style="margin-top:6px">Punkte nach Anstrengung und Ekel-Faktor, nicht nur nach Zeit.</p>
+<p class="hint" style="margin-top:6px">Wert nach Anstrengung und Ekel-Faktor, nicht nur nach Zeit. Bei Extras bestimmt er, wie viel Gold es gibt. Niemand sieht die Zahl.</p>
 {#if !f.per_person}
   <p class="f">Dienst oder Extra?</p>
   <div class="seg" style="margin-bottom:4px">

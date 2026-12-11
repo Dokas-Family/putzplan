@@ -8,7 +8,7 @@
 </script>
 
 <Head {title} {close} />
-<p class="sub">Alleine oder mit jemandem zusammen? Im Team werden die Punkte fair geteilt.</p>
+<p class="sub">Alleine oder mit jemandem zusammen? Im Team wird das Gold fair geteilt.</p>
 <p class="f">Wer hilft mit?</p>
 <div class="pick">
   {#each G.active.filter(m => m.id !== S.meId) as m (m.id)}

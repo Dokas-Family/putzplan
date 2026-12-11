@@ -175,7 +175,7 @@ export function expire(d = new Date()) {
     const n = punkteVon(e);
     if (strafe(e, n, `Verpasst: ${e.title}`, { melden: false })) (straf[e.member_id] ||= []).push([e.title, n]);
   }
-  for (const [id, l] of Object.entries(straf)) notify(id, `−${l.reduce((s, x) => s + x[1], 0)} Punkte: ${l.length === 1 ? 'Dienst verpasst' : `${l.length} Dienste verpasst`}`, `${l.map(x => x[0]).join(', ')}. Heute zusätzlich nachholen, dann gibt es die Punkte wieder.`);
+  for (const [id, l] of Object.entries(straf)) notify(id, l.length === 1 ? 'Dienst verpasst' : `${l.length} Dienste verpasst`, `${l.map(x => x[0]).join(', ')}. Kostet Gold. Heute zusätzlich nachholen.`);
 }
 
 const list = es => es.map(e => e.title.replace(/\s*\(.*?\)\s*/g, ' ').trim()).join(', ');

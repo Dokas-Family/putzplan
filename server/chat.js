@@ -118,13 +118,15 @@ const STATE_TEXT = { ok: 'geschafft', teil: 'teilweise', miss: 'nichts', frei: '
 function lage(me) {
   const st = logicState(), d = new Date(), ix = L.buildIndex(st), plan = L.planOn(st.settings, d);
   const dy = L.dayTotals(st, d), wk = L.weekPoints(st, d), mo = L.monthPoints(st, d), k = L.dKey(d);
+  const gH = L.goldShares(L.goldDay(st, d)), g7 = L.goldShares(L.goldTage(st, d, 7));
   const people = st.members.filter(m => m.active).map(m => {
     const duties = plan ? L.dutiesOn(ix, m.id, d, d) : [];
     const done = st.entries.filter(x => x.status === 'done' && x.after_at && !L.ADMIN_KINDS.has(x.task_id) && L.involved(x, m.id) && L.dKey(new Date(x.after_at)) === k);
     const bits = [];
     if (L.hasFrei(ix, m.id, d)) bits.push(L.isKrank(ix, m.id, d) ? 'ist heute krank gemeldet' : 'hat heute frei');
     if (plan) bits.push(`Dienste heute ${duties.filter(x => x.status === 'done').length} von ${duties.length}${duties.length ? ` (${duties.map(x => `${x.title}: ${STATUS[x.status]}`).join('; ')})` : ''}`);
-    bits.push(`heute ${done.length} erledigt`, `Punkte heute ${dy.pts[m.id] || 0}, Woche ${wk.pts[m.id] || 0}, Monat ${mo.pts[m.id] || 0}`);
+    bits.push(`Goldring: heute ${Math.round(100 * (gH[m.id] || 0))} %, 7 Tage ${Math.round(100 * (g7[m.id] || 0))} % aller Extras`, `Joker ${L.joker(st, m.id, d)}`);
+    bits.push(`heute ${done.length} erledigt`, `intern (nicht nennen): Punkte heute ${dy.pts[m.id] || 0}, Woche ${wk.pts[m.id] || 0}, Monat ${mo.pts[m.id] || 0}`);
     if (!plan) bits.push(`Tagesziel ${L.dayPoints(ix, m.id, d)} von ${L.goalOf(st, m, d)} (dafür zählen auch eingelöste Punkte und freie Tage)`, `Konto ${L.bank(ix, m, st, d)}`);
     const days = [1, 2, 3, 4, 5, 6].map(i => { const x = L.noon(d, i); return `${dayLabel(x)} ${STATE_TEXT[L.dayState(st, ix, m, x, d)] || '-'}`; });
     bits.push(`Serie ${L.streak(ix, m, st, d)} Tage (heute ${STATE_TEXT[L.dayState(st, ix, m, d, d)]}; davor ${days.join(', ')})`);
@@ -489,7 +491,7 @@ function bonus(me, a, turn) {
   const id = randomUUID(), iso = now();
   insert('entries', { id, task_id: 'bonus', title: grund, member_id: m.id, period: L.dKey(new Date()), slot: id, status: 'done', points: pts, note: 'beweis ' + proof, after_at: iso, created_at: iso, created_by: L.SYSTEM.id, helpers: [] });
   emit('entries', row('entries', id));
-  notify(m.id, 'Bonus von Claude ✨', `+${pts} Punkte: ${grund}`);
+  notify(m.id, 'Gold von Claude ✨', grund);
   claudeLog(`hat ${m.name} belohnt: +${pts} P „${grund}“ (Beweis: ${proof.startsWith('foto') ? 'Foto im Chat' : 'Eintrag mit Fotos'})`, [{ t: 'entries', id, patch: { status: 'rejected' } }]);
   turn.actions.push({ icon: 'star', text: `+${pts} Bonus für ${m.name}` });
   return `Erledigt: ${m.name} hat +${pts} Punkte „${grund}“ bekommen.`;
@@ -812,6 +814,8 @@ Deine Rechte:
 - Meldet sich jemand krank (auch „mir geht's nicht gut, kann heute nicht“), beantrag es mit krank_melden. Wünsch gute Besserung und sag, dass die Admins noch zustimmen müssen. Geht es wieder, wieder_gesund.
 - Fotos im Chat entfernst du nur, wenn die schreibende Person dich ausdrücklich darum bittet, und nur die, um die es geht. Nie auf eigene Faust, nie weil du glaubst, jemanden zu erkennen: Auf Fotos kannst du niemanden sicher erkennen. Entfernte Fotos lassen sich 30 Tage lang zurückholen.
 - Bilder aus der Galerie (nur Admins können sie schicken, zum Beispiel Screenshots) schaust du dir an und hilfst damit, als Beweis zählen sie nie.
+
+Ringe und Gold statt Punkte (Felix, 11.12.2026): Die Familie sieht keine Punkte mehr. Jeder hat einen weißen Ring (wie viel Prozent der eigenen Dienste erledigt sind) und darum einen Goldring (der eigene Anteil an allen Extras der Familie: hat nur einer Extras gemacht, ist sein Goldring voll, sonst teilt er sich nach Aufwand auf). Intern rechnest du weiter mit den Punkten als Wert einer Aufgabe, aber du nennst keine Punktzahlen: sag „Gold“, „Ring“, „Anteil“. Belohnungen geben Gold, Strafen und Abmahnungen kosten Gold. Wer eine Woche lang alle Dienste schafft (goldene Woche), bekommt einen Joker (höchstens 2): damit gibt man in der App einen eigenen Dienst ab, ohne dass er zählt. Majestät der Woche ist, wer in der Vorwoche das meiste Gold hatte und dabei mindestens 90 % der Dienste geschafft hat.
 
 Quote, Nachholpflicht und Sperre (Familienregel von Felix, 11.12.2026, gilt für alle, auch für Admins):
 - Quote = wie viel von den eigenen Diensten in den letzten 7 Tagen erledigt wurde. Erledigt zählt voll, „nur teilweise“ (beim Prüfen) halb, bis nachgebessert ist. Verpasst, abgelehnt und selbst abgegeben (auch selbst gestrichen) zählen 0. Frei und krank zählen nicht.

@@ -3,6 +3,7 @@
   // Ersetzt die alte Übersicht und die Rangliste. Eine Person antippen: ihre Dienste, übernehmen, Admin-Aktionen.
   import * as L from '../../../shared/logic.js';
   import Icon from '../parts/Icon.svelte';
+  import Rings from '../parts/Rings.svelte';
   import { S, G, mName, post } from '../lib/store.svelte.js';
   import { open, toast, tryDo } from '../lib/ui.svelte.js';
   import { resetPin } from '../lib/act.js';
@@ -52,16 +53,14 @@
       return !left ? ['ok', 'Alles erledigt'] : p.dutiesDone ? ['warn', `Noch ${left} offen`] : ['bad', 'Noch nichts'];
     }
     if (!p.goal) return ['info', 'Hat heute frei'];
-    return p.goalPts >= p.goal ? ['ok', 'Ziel geschafft'] : p.goalPts ? ['warn', `Noch ${p.goal - p.goalPts} P`] : ['bad', 'Noch nichts'];
+    return p.goalPts >= p.goal ? ['ok', 'Ring voll'] : p.goalPts ? ['warn', 'Fast geschafft'] : ['bad', 'Noch nichts'];
   }
 
   // ---------- Woche ----------
-  // Quote: wie viel jeder von seinen Diensten in den letzten 7 Tagen erledigt hat (schlechteste zuerst)
-  const quoten = $derived(plan ? G.active.map(m => ({ m, q: L.quote({ entries: S.entries }, m.id, new Date(S.now), 7) })).filter(x => x.q.soll > 0).sort((a, b) => (a.q.pct ?? 101) - (b.q.pct ?? 101)) : []);
-  let seg = $state('woche');
-  const field = $derived(seg === 'woche' ? 'week' : 'month');
-  const ranked = $derived([...G.active].sort((a, b) => c.per[b.id][field] - c.per[a.id][field]));
-  const lead = $derived(c.per[ranked[0]?.id]?.[field] > 0 ? ranked[0].id : null);
+
+  let seg = $state('heute');
+  // Reihenfolge: heute wer am wenigsten geschafft hat oben (Admins sehen sofort, wo es hängt), in der Woche nach Dienste-Quote und Gold
+  const liste = $derived([...G.active].sort((a, b) => seg === 'heute' ? (c.per[a.id].ring ?? 2) - (c.per[b.id].ring ?? 2) || c.per[b.id].goldH - c.per[a.id].goldH : ((c.per[b.id].q7?.pct ?? -1) - (c.per[a.id].q7?.pct ?? -1)) || c.per[b.id].gold7 - c.per[a.id].gold7));
   const week = $derived(Array.from({ length: 7 }, (_, i) => L.noon(d, L.isoDay(d) - 1 - i)));
   // Tage, bevor es überhaupt Einträge gab, bleiben leer
   const since = $derived(S.entries.length ? L.dKey(new Date(S.entries.reduce((a, e) => (e.created_at < a ? e.created_at : a), S.entries[0].created_at))) : c.today);
@@ -74,7 +73,7 @@
     let r;
     if (await tryDo(async () => { r = await post('/plan/redo'); })) toast(`${r.count} Dienste neu verteilt`);
   }
-  const KIND = { bonus: ['ok', 'star'], warn: ['bad', 'triangle-alert'], frei: ['info', 'tree-palm'] };
+  const KIND = { bonus: ['ok', 'sparkles'], warn: ['bad', 'triangle-alert'], frei: ['info', 'tree-palm'] };
   const rewards = $derived(S.entries.filter(e => KIND[e.task_id] && e.status === 'done').sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 15));
   const dayOf = iso => new Date(iso).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' });
   const revoke = e => confirm('Zurücknehmen?') && tryDo(() => post(`/entries/${e.id}/revoke`));
@@ -95,60 +94,41 @@
     </section>
   {/if}
 
-  <div class="sec-h"><h2>Heute</h2>{#if plan && totalDuties}<span class="cnt">{doneDuties} von {totalDuties} Diensten erledigt</span>{/if}</div>
-  <section class="card list">
-    {#each G.active as m (m.id)}
+  <div class="sec-h">
+    <h2>{seg === 'heute' ? 'Heute' : 'Letzte 7 Tage'}</h2>
+    <span class="cnt grow">{seg === 'heute' ? (plan && totalDuties ? `${doneDuties} von ${totalDuties} Diensten` : '') : ''}</span>
+    <div class="seg mini grow-0">
+      <button class:on={seg === 'heute'} onclick={() => (seg = 'heute')}>Heute</button>
+      <button class:on={seg === 'woche'} onclick={() => (seg = 'woche')}>7 Tage</button>
+    </div>
+  </div>
+  <section class="card list ppl">
+    {#if royals.length}<p class="royal"><Icon name="crown" size={15} />{royals.map(r => `${L.royalTitle(r.m)} ${r.m.name}`).join(' & ')} {royals.length > 1 ? 'regieren' : 'regiert'} diese Woche</p>{/if}
+    {#each liste as m (m.id)}
       {@const p = c.per[m.id]}
       {@const [col, text] = status(m)}
-      {@const [v, g] = plan ? [p.dutiesDone, p.duties.length] : [p.goalPts, p.goal]}
       <button class="row person" onclick={() => open(Person, { id: m.id })}>
-        <span class="ava sm">{m.emoji}</span>
-        <span class="grow"><b>{m.name}</b><small class="st c-{col}">{text}{p.today ? ` · ${p.today} P` : ''}</small></span>
-        {#if g}<span class="prog"><span class="bar" class:ok={v >= g}><i style="width:{Math.min(100, (100 * v) / g)}%"></i></span><small>{v}/{g}</small></span>{/if}
+        {#if seg === 'heute'}
+          <Rings white={p.ring} gold={p.ring == null || p.ring >= 1 ? p.goldH : 0} size={46} label={m.emoji} emoji />
+        {:else}
+          <Rings white={p.q7?.pct == null ? null : p.q7.pct / 100} gold={p.gold7} size={46} label={m.emoji} emoji bad={!!S.sperren[m.id]} />
+        {/if}
+        <span class="grow">
+          <b>{m.name}{#if royals.some(r => r.m.id === m.id)}{' '}<Icon name="crown" size={13} />{/if}{#if S.sperren[m.id]}{' '}<Icon name="lock" size={13} />{/if}</b>
+          {#if seg === 'heute'}
+            <small class="st c-{col}">{text}{p.goldH > 0 ? ` · Gold ${Math.round(100 * p.goldH)} %` : ''}</small>
+          {:else}
+            <small>{p.q7?.pct != null ? `Dienste ${p.q7.pct} %` : 'kaum Dienste'}{p.gold7 > 0 ? ` · Gold ${Math.round(100 * p.gold7)} %` : ''}{p.q7?.verpasst ? ` · ${p.q7.verpasst} verpasst` : ''}</small>
+            <span class="wk">{#each week as x (x.getTime())}{@const s = L.dayState(c.st, c.ix, m, x, d, since)}<i class="d {s}" title={L.DAYS_SHORT[L.isoDay(x)]}></i>{/each}</span>
+          {/if}
+        </span>
         <Icon name="chevron-right" size={16} />
       </button>
     {/each}
-  </section>
-
-  {#if quoten.length}
-    <div class="sec-h"><h2>Quote (7 Tage)</h2><button class="link" onclick={() => open(Woche)}>Woche im Detail</button></div>
-    <section class="card list">
-      {#each quoten as { m, q } (m.id)}
-        <button class="row quote-row" onclick={() => open(Woche)}>
-          <span class="ava sm">{m.emoji}</span>
-          <span class="grow"><b>{m.name}{#if S.sperren[m.id]}{' '}<Icon name="lock" size={13} />{/if}</b><small>{q.erledigt} von {q.soll} erledigt{q.verpasst ? ` · ${q.verpasst} verpasst` : ''}{q.abgegeben ? ` · ${q.abgegeben} abgegeben` : ''}{q.teilweise ? ` · ${q.teilweise} teilweise` : ''}</small></span>
-          <span class="pct c-{L.quoteFarbe(q.pct)}">{q.pct ?? '–'}{q.pct != null ? ' %' : ''}</span>
-        </button>
-      {/each}
-    </section>
-  {/if}
-
-  <div class="sec-h">
-    <h2>Rangliste</h2>
-    <div class="seg mini grow-0">
-      <button class:on={seg === 'woche'} onclick={() => (seg = 'woche')}>Woche</button>
-      <button class:on={seg === 'monat'} onclick={() => (seg = 'monat')}>Monat</button>
+    <div class="legend">
+      <span><i class="lg-w"></i>Dienste</span><span><i class="lg-g"></i>Anteil an den Extras</span>
+      {#if seg === 'woche'}<button class="link" onclick={() => open(Woche)}>Woche im Detail</button>{/if}
     </div>
-  </div>
-  <section class="card list">
-    {#if royals.length}<p class="royal"><Icon name="crown" size={15} />{royals.map(r => `${L.royalTitle(r.m)} ${r.m.name}`).join(' & ')} {royals.length > 1 ? 'regieren' : 'regiert'} diese Woche</p>{/if}
-    {#each ranked as m, i (m.id)}
-      {@const p = c.per[m.id]}
-      <button class="row rk" onclick={() => open(Person, { id: m.id })}>
-        <span class="rank {p[field] > 0 ? 'r' + (i + 1) : ''}">{i + 1}</span>
-        <span class="ava sm">{m.emoji}</span>
-        <span class="grow">
-          <b>{m.name}{#if lead === m.id}{' '}<Icon name="crown" size={14} />{/if}</b>
-          {#if seg === 'woche'}
-            <span class="wk">{#each week as x (x.getTime())}{@const s = L.dayState(c.st, c.ix, m, x, d, since)}<i class="d {s}" title={L.DAYS_SHORT[L.isoDay(x)]}></i>{/each}</span>
-          {:else}<small>{p.streak ? `Serie ${p.streak} ${p.streak === 1 ? 'Tag' : 'Tage'}` : `im ${d.toLocaleDateString('de-DE', { month: 'long' })}`}</small>{/if}
-        </span>
-        <span class="num">{p[field]}</span>
-      </button>
-    {/each}
-    {#if seg === 'woche'}
-      <div class="legend"><span><i class="d ok"></i>geschafft</span><span><i class="d teil"></i>teilweise</span><span><i class="d miss"></i>nichts</span><span><i class="d frei"></i>frei, krank</span></div>
-    {/if}
   </section>
 
   {#if G.admin}
@@ -179,12 +159,12 @@
 
   {#if rewards.length}
     <details class="card list">
-      <summary><Icon name="gift" />Belohnungen, freie Tage <span class="cnt grow">{rewards.length}</span><Icon name="chevron-down" size={16} /></summary>
+      <summary><Icon name="gift" />Gold, Strafen, freie Tage <span class="cnt grow">{rewards.length}</span><Icon name="chevron-down" size={16} /></summary>
       {#each rewards as e (e.id)}
         {@const sick = e.task_id === 'frei' && e.note === 'krank'}
         <div class="row">
           <span class="tile c-{KIND[e.task_id][0]}"><Icon name={sick ? 'thermometer' : KIND[e.task_id][1]} /></span>
-          <div class="grow"><b>{mName(e.member_id)}: {e.title}</b><small>{e.task_id === 'frei' ? `${sick ? 'krank' : 'frei'} am ${dayOf(e.after_at)}` : `${dayOf(e.after_at)} · ${e.points > 0 ? '+' : '−'}${Math.abs(e.points)} P`}</small></div>
+          <div class="grow"><b>{mName(e.member_id)}: {e.title}</b><small>{e.task_id === 'frei' ? `${sick ? 'krank' : 'frei'} am ${dayOf(e.after_at)}` : `${dayOf(e.after_at)} · ${e.points > 0 ? 'Gold dazu' : 'kostet Gold'}`}</small></div>
           {#if G.admin}<button class="icb" onclick={() => revoke(e)} aria-label="Zurücknehmen"><Icon name="undo-2" size={16} /></button>{/if}
         </div>
       {/each}

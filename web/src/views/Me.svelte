@@ -1,5 +1,6 @@
 <script>
   import Icon from '../parts/Icon.svelte';
+  import Rings from '../parts/Rings.svelte';
   import { S, G, switchPerson, leave } from '../lib/store.svelte.js';
   import { open, toast, tryDo } from '../lib/ui.svelte.js';
   import { enablePush, pushOn, isIOS, isStandalone } from '../lib/push.js';
@@ -33,19 +34,22 @@
       <span class="ava xl">{me.emoji}</span>
       <div class="grow"><h1>{me.name}</h1><span class="chip c-brand" style="margin-top:4px"><Icon name={me.role === 'admin' ? 'shield-check' : 'user'} size={14} />{ROLES[me.role]}</span></div>
     </div>
-    <div class="stats">
-      <div><b>{my.today}</b><small>P heute</small></div>
-      <div><b>{my.week}</b><small>P Woche</small></div>
-      <div><b>{my.month}</b><small>P Monat</small></div>
-      <div><b>{my.streak}</b><small>Tage Serie</small></div>
+    <div class="pring">
+      <div><Rings white={my.ring} gold={my.ring == null || my.ring >= 1 ? my.goldH : 0} size={76} sub="heute" /></div>
+      {#if G.plan}<div><Rings white={my.q7?.pct == null ? null : my.q7.pct / 100} gold={my.gold7} size={76} sub="7 Tage" bad={G.rot} /></div>{/if}
+      <div class="pfacts">
+        <span><Icon name="flame" size={14} />Serie {my.streak} {my.streak === 1 ? 'Tag' : 'Tage'}</span>
+        <span><Icon name="ticket" size={14} />{my.joker} {my.joker === 1 ? 'Joker' : 'Joker'}</span>
+        {#if my.gold7 > 0}<span class="gold"><Icon name="sparkles" size={14} />{Math.round(100 * my.gold7)} % des Golds (7 Tage)</span>{/if}
+      </div>
     </div>
-    {#if G.plan && my.dutyWeek?.total}<p class="hint">Diese Woche {my.dutyWeek.done} von {my.dutyWeek.total} Diensten erledigt.</p>{:else if !G.plan && my.bank}<p class="hint">{my.bank} Punkte im Konto.</p>{/if}
+    {#if G.plan && my.dutyWeek?.total}<p class="hint">Diese Woche {my.dutyWeek.done} von {my.dutyWeek.total} Diensten erledigt.</p>{/if}
   </section>
 
   <section class="card list">
     {@render item('thermometer', my.krank ? 'Du bist krank gemeldet' : 'Krank melden', my.krank ? 'Gute Besserung! Antippen für „wieder gesund“' : 'Deine Dienste gehen an die anderen, die Serie bleibt', () => open(Krank))}
-    {@render item('circle-help', 'So funktioniert der Putzplan', 'Dienste, Extras, Punkte, Serie', () => open(Help))}
-    {@render item('history', 'Meine Punkte', 'Alle Einträge, Belohnungen und Abzüge', () => open(Points))}
+    {@render item('circle-help', 'So funktioniert der Putzplan', 'Ringe, Gold, Joker, Serie', () => open(Help))}
+    {@render item('history', 'Mein Verlauf', 'Alles Erledigte, Gold und Strafen', () => open(Points))}
     {@render item('smile', 'Mein Emoji & Emoji-Regen', `${me.emoji} · ${me.rain || 'Standard-Regen'}`, () => open(EmojiEdit))}
     {@render item('bell', 'Benachrichtigungen', push ? 'Sind an. Antippen für eine Test-Nachricht.' : isIOS && !isStandalone() ? 'Erst die App auf den Home-Bildschirm legen' : 'Waschtag, Tagesziel, Reaktionen, Belohnungen', notif)}
     {@render item('lightbulb', 'Aufgabe vorschlagen', waiting.length ? `Wartet auf OK: ${waiting.map(t => t.title).join(', ')}` : 'Fehlt etwas im Plan? Geht an die Admins.', () => open(TaskEdit))}

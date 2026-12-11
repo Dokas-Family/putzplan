@@ -17,7 +17,7 @@
   const waehler = a => (fg(a) ? admins.filter(m => m.id !== a.by && m.id !== a.member_id) : admins);
   const darf = a => waehler(a).some(m => m.id === S.meId);
   const stimme = (a, id) => (a.stimmen && id in a.stimmen ? a.stimmen[id] : null);
-  const what = a => (a.kind === 'abstimmung' ? a.reason : a.kind === 'bonus' ? `+${a.points} Punkte` : a.kind === 'frei' ? `frei am ${new Date(a.day + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' })}` : a.kind === 'meldung' ? 'Mogelversuch?' : 'Sonstiges');
+  const what = a => (a.kind === 'abstimmung' ? a.reason : a.kind === 'bonus' ? 'Extra Gold' : a.kind === 'frei' ? `frei am ${new Date(a.day + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' })}` : a.kind === 'meldung' ? 'Mogelversuch?' : 'Sonstiges');
   async function seen(a) {
     if (await tryDo(() => post(`/antraege/${a.id}/decide`, { accept: true }))) toast('Abgehakt');
     if (!G.openAntraege.length) close();

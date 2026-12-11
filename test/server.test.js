@@ -976,3 +976,29 @@ test('Abstimmung: genau beschrieben, mit Hintergrund und Claudes Einschätzung',
   assert.equal(a.claude?.begruendung, 'Probe-Einschätzung.');
   await admin.post(`/api/antraege/${a.id}/decide`, { accept: false });
 });
+
+test('Ringe: Gold teilt sich nach Extras, Dienste zählen nicht als Gold, Strafen ziehen ab', async () => {
+  const L = await import('../shared/logic.js');
+  const d = new Date(2026, 11, 10, 12), iso = d.toISOString(), k = L.dKey(d);
+  const st = { settings: L.DEFAULT_SETTINGS, members: [{ id: 'a' }, { id: 'b' }], entries: [
+    { id: '1', task_id: 'adhoc', member_id: 'a', status: 'done', points: 6, after_at: iso, created_by: 'a', helpers: [] },
+    { id: '2', task_id: 'adhoc', member_id: 'b', status: 'done', points: 2, after_at: iso, created_by: 'b', helpers: [] },
+    { id: '3', task_id: 't', member_id: 'b', status: 'done', points: 50, after_at: iso, created_by: 'plan', created_at: iso, helpers: [] },
+  ] };
+  let s = L.goldShares(L.goldDay(st, d));
+  assert.equal(s.a, 0.75); assert.equal(s.b, 0.25);
+  st.entries.push({ id: '4', task_id: 'warn', member_id: 'a', status: 'done', points: -6, after_at: iso, helpers: [] });
+  s = L.goldShares(L.goldDay(st, d));
+  assert.equal(s.a, 0); assert.equal(s.b, 1, 'nur noch b hat Gold: voller Ring');
+  assert.equal(L.ringHeute({ duties: [{}, {}], dutiesDone: 1 }), 0.5);
+  assert.equal(L.ringHeute({ duties: [], goal: 0 }), null);
+  assert.ok(k);
+});
+
+test('Joker: nur mit goldener Woche, Dienst zählt dann nicht', async () => {
+  const st = await admin.get('/api/state');
+  const e = st.entries.find(x => x.member_id === MIA && x.status === 'todo' && x.created_by === 'plan') || st.entries.find(x => x.member_id === MIA && x.status === 'todo');
+  if (!e) return; // kein offener Dienst im Testlauf
+  const r = await mia.post(`/api/entries/${e.id}/joker`);
+  assert.ok([400, 403].includes(r.status), 'ohne goldene Woche kein Joker');
+});

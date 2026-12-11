@@ -4,6 +4,7 @@
   import * as L from '../../../shared/logic.js';
   import Icon from '../parts/Icon.svelte';
   import Head from '../parts/Head.svelte';
+  import Rings from '../parts/Rings.svelte';
   import { S, G, mem } from '../lib/store.svelte.js';
   import { open } from '../lib/ui.svelte.js';
   import { resetPin, takeover } from '../lib/act.js';
@@ -26,11 +27,15 @@
   <Head title="{m.emoji} {m.name}" {close}><span class="chip c-brand">{L.ROLES[m.role]}</span></Head>
   {#if p.krank}<div class="note c-info"><Icon name="thermometer" size={18} /><span>Heute krank gemeldet. Gute Besserung!</span></div>
   {:else if p.frei}<div class="note c-info"><Icon name="tree-palm" size={18} /><span>Hat heute frei.</span></div>{/if}
-  <div class="stats">
-    {#if G.plan}<div><b>{p.dutiesDone}/{p.duties.length}</b><small>Dienste</small></div>{:else}<div><b>{p.goalPts}{p.goal ? '/' + p.goal : ''}</b><small>Tagesziel</small></div>{/if}
-    <div><b>{p.today}</b><small>P heute</small></div>
-    <div><b>{p.week}</b><small>P Woche</small></div>
-    <div><b>{p.streak}</b><small>Serie</small></div>
+  <div class="pring">
+    <div><Rings white={p.ring} gold={p.ring == null || p.ring >= 1 ? p.goldH : 0} size={84} sub="heute" /></div>
+    {#if G.plan}<div><Rings white={p.q7?.pct == null ? null : p.q7.pct / 100} gold={p.gold7} size={84} sub="7 Tage" bad={!!S.sperren[id]} /></div>{/if}
+    <div class="pfacts">
+      {#if G.plan}<span><Icon name="list-checks" size={14} />{p.dutiesDone} von {p.duties.length} Diensten heute</span>{/if}
+      <span><Icon name="flame" size={14} />Serie {p.streak} {p.streak === 1 ? 'Tag' : 'Tage'}</span>
+      {#if p.joker}<span><Icon name="ticket" size={14} />{p.joker} Joker</span>{/if}
+      {#if p.gold7 > 0}<span class="gold"><Icon name="sparkles" size={14} />{Math.round(100 * p.gold7)} % des Golds (7 Tage)</span>{/if}
+    </div>
   </div>
   <div class="list" style="margin-top:10px">
     {#each today as e (e.id)}
@@ -39,22 +44,22 @@
         <div class="grow"><b>{e.title}</b><small>{sub(e)}{e.fuer ? ' · übernommen' : ''}</small></div>
         {#if canTake(e)}<button class="btn sec sm" onclick={async () => { await takeover(e); }}><Icon name="repeat" size={15} />Übernehmen</button>{/if}
         {#if G.admin && e.status === 'todo' && L.isDuty(e)}<button class="icb" onclick={() => open(DutyPick, { entry: e })} aria-label="Jemand anderem geben"><Icon name="shuffle" size={16} /></button>{/if}
-        {#if e.status === 'done'}<span class="pts">+{L.shares(e)[id] ?? e.points}</span>{/if}
+        {#if e.status === 'done' && !L.isDuty(e)}<span class="gold-ic"><Icon name="sparkles" size={15} /></span>{/if}
       </div>
     {:else}
       <p class="sub">Heute noch nichts.</p>
     {/each}
   </div>
-  {#if today.some(canTake)}<p class="hint">Übernehmen: Du machst den Dienst, bekommst die Punkte und +1 Bonus.</p>{/if}
+  {#if today.some(canTake)}<p class="hint">Übernehmen: Du machst den Dienst, er zählt für dich als Extra (Gold).</p>{/if}
 
   {#if G.admin}
     <div class="quick" style="margin-top:14px">
-      <button class="btn ok sm" onclick={() => act('bonus')}><Icon name="star" size={16} />Belohnung</button>
+      <button class="btn ok sm" onclick={() => act('bonus')}><Icon name="sparkles" size={16} />Gold geben</button>
       <button class="btn bad sm" onclick={() => act('warn')}><Icon name="triangle-alert" size={16} />Abmahnung</button>
       <button class="btn info sm" onclick={() => act('frei')}><Icon name="tree-palm" size={16} />Frei geben</button>
       <button class="btn info sm" onclick={() => open(Krank, { member: id })}><Icon name="thermometer" size={16} />Krank</button>
       <button class="btn sm" onclick={() => act('assign')}><Icon name="clipboard-list" size={16} />Zuweisen</button>
-      <button class="btn sec sm" onclick={() => open(Points, { member: m })}><Icon name="history" size={16} />Punkte</button>
+      <button class="btn sec sm" onclick={() => open(Points, { member: m })}><Icon name="history" size={16} />Verlauf</button>
     </div>
     <div class="row" style="margin-top:10px;gap:8px">
       <button class="btn sec sm grow" onclick={() => open(MemberEdit, { member: m })}><Icon name="pencil" size={16} />Bearbeiten</button>

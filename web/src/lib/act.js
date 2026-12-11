@@ -109,3 +109,9 @@ export async function redeem() {
   let res;
   if (await tryDo(async () => { res = await post('/redeem'); })) { rain('💰🪙✨😎'); toast(`${res.amount} Punkte eingelöst. Tagesziel geschafft!`); }
 }
+
+/** Joker einsetzen (Felix, 11.12.2026): eigenen Dienst abgeben, ohne dass er in der Quote zählt. */
+export async function jokerSetzen(e, n) {
+  if (!confirm(`Joker für „${e.title}“ einsetzen? Der Dienst ist dann frei für alle und zählt bei dir nicht. ${n > 1 ? `Du hast noch ${n - 1} weiteren.` : 'Das ist dein letzter Joker.'}`)) return;
+  if (await tryDo(() => post(`/entries/${e.id}/joker`))) toast('Joker eingesetzt');
+}

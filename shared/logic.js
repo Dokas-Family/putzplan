@@ -238,6 +238,7 @@ export function quoteTag(st, id, k) {
       else if (e.status === 'missed') { r.soll++; r.verpasst++; }
       else if (e.status === 'rejected' && e.note === 'abgelehnt') { r.soll++; r.abgelehnt++; }
       else if (e.status === 'rejected' && e.note === 'abgegeben') { r.soll++; r.abgegeben++; }
+      else if (e.status === 'rejected' && e.note === 'joker') { r.joker = (r.joker || 0) + 1; } // Joker: zählt gar nicht
     } else if (e.vorher === id && !frei) { r.soll++; r.abgegeben++; }
   }
   return r;
@@ -290,12 +291,64 @@ export const dayTotals = (st, d = new Date()) => { const k = dKey(d); return sum
 export const weekPoints = (st, d = new Date()) => { const wk = weekKey(d); return sumBy(st, x => weekKey(x) === wk); };
 export const monthPoints = (st, d = new Date()) => { const mk = mKey(d); return sumBy(st, x => mKey(x) === mk); };
 
-/** König/Königin der Woche: meiste Punkte in der Vorwoche. */
+// ---------- Ringe und Gold (Felix, 11.12.2026: keine Punkte mehr zu sehen, stattdessen Ringe) ----------
+// Weißer Ring: wie viel von den eigenen Diensten erledigt ist. Goldring: der eigene Anteil an allem, was die Familie
+// zusätzlich gemacht hat (Extras). Intern bleibt der Wert einer Aufgabe ihre Punktzahl (≈ 5 Minuten je Punkt);
+// die sieht aber niemand mehr. Belohnungen geben Gold, Strafen und Abmahnungen nehmen Gold.
+/** Gold je Person in einem Zeitraum (match prüft das Datum). Dienste zählen nicht als Gold, sie füllen den weißen Ring. */
+export function goldBy(st, match) {
+  const g = {};
+  for (const m of st.members) g[m.id] = 0;
+  for (const e of st.entries) {
+    if (!counts(e, st.settings) || NOT_WEEK.has(e.task_id) || isDuty(e) || !match(new Date(e.after_at))) continue;
+    for (const [id, p] of Object.entries(shares(e))) g[id] = (g[id] || 0) + p;
+  }
+  return g;
+}
+/** Anteil am Gold (0 bis 1) je Person: nur wer mehr als nichts hat, bekommt ein Stück vom Ring. */
+export function goldShares(g) {
+  const pos = Object.fromEntries(Object.entries(g).map(([id, v]) => [id, Math.max(0, v)]));
+  const sum = Object.values(pos).reduce((a, b) => a + b, 0);
+  return Object.fromEntries(Object.entries(pos).map(([id, v]) => [id, sum ? v / sum : 0]));
+}
+export const goldDay = (st, d = new Date()) => { const k = dKey(d); return goldBy(st, x => dKey(x) === k); };
+/** Gold der letzten n Tage (wie die Quote rollierend, heute mitgezählt). */
+export const goldTage = (st, d = new Date(), n = 7) => { const von = dKey(noon(d, n - 1)), bis = dKey(d); return goldBy(st, x => { const k = dKey(x); return k >= von && k <= bis; }); };
+/** Weißer Ring heute: Anteil erledigter Dienste (mit Dienstplan) oder des Tagesziels (ohne). null = heute nichts zu tun. */
+export function ringHeute(per) {
+  if (!per || per.frei || per.krank) return null;
+  if (per.duties?.length) return per.dutiesDone / per.duties.length;
+  if (per.goal > 0) return Math.min(1, per.goalPts / per.goal);
+  return null;
+}
+
+// ---------- Joker (ersetzen das Punkte-Einlösen) ----------
+/** Eine Woche (Mo–So) ist golden, wenn alle Dienste erledigt waren (mindestens 3, frei und krank zählen nicht). */
+export function goldeneWoche(st, id, monday) {
+  const sonntag = noon(monday, -6), q = quote(st, id, sonntag, 7);
+  return q.soll >= QUOTE.min && q.ist === q.soll;
+}
+export const JOKER_MAX = 2;
+/** Joker: je goldene Woche einer (aus den letzten 8 Wochen), minus eingesetzte, höchstens 2 auf einmal. */
+export function joker(st, id, today = new Date()) {
+  const montag = noon(today, isoDay(today) - 1);
+  let verdient = 0;
+  for (let w = 1; w <= 8; w++) if (goldeneWoche(st, id, noon(montag, 7 * w))) verdient++;
+  const von = dKey(noon(montag, 56));
+  const benutzt = st.entries.filter(e => e.member_id === id && e.status === 'rejected' && e.note === 'joker' && dutyDay(e) >= von).length;
+  return Math.max(0, Math.min(JOKER_MAX, verdient - benutzt));
+}
+
+/**
+ * König/Königin der Woche: wer in der Vorwoche das meiste Gold geholt hat, und zwar nur, wer dabei mindestens 90 %
+ * der eigenen Dienste geschafft hat (oder keine hatte). Ohne Gold gibt es keine Majestät.
+ */
 export function royals(st, d = new Date()) {
-  const { pts } = weekPoints(st, noon(d, 7));
-  const act = st.members.filter(m => m.active);
-  const max = Math.max(0, ...act.map(m => pts[m.id] || 0));
-  return max <= 0 ? [] : act.filter(m => (pts[m.id] || 0) === max).map(m => ({ m, pts: max }));
+  const vor = noon(d, 7), sonntag = noon(vor, isoDay(vor) - 7);
+  const wk = weekKey(vor), g = goldBy(st, x => weekKey(x) === wk);
+  const act = st.members.filter(m => m.active && (() => { const q = quote(st, m.id, sonntag, 7); return q.pct == null || q.pct >= 90; })());
+  const max = Math.max(0, ...act.map(m => g[m.id] || 0));
+  return max <= 0 ? [] : act.filter(m => (g[m.id] || 0) === max).map(m => ({ m, pts: max }));
 }
 export const royalDayTaken = (st, m, d = new Date()) => st.entries.find(e => e.task_id === 'frei' && e.member_id === m.id && e.note === 'royal' && e.status === 'done' && weekKey(new Date(e.after_at)) === weekKey(d));
 export const royalTitle = m => ({ k: 'König', q: 'Königin' })[m.titel] || 'Majestät';

@@ -2,9 +2,9 @@
   // Heute: oben der eigene Stand, darunter nur, was zu tun ist. Erledigtes und Extras klappen sich ein.
   import * as L from '../../../shared/logic.js';
   import Icon from '../parts/Icon.svelte';
-  import Ring from '../parts/Ring.svelte';
+  import Rings from '../parts/Rings.svelte';
   import { S, G, mem, mName, taskOf } from '../lib/store.svelte.js';
-  import { start, finish, redo, cancel, join, dropEntry, redeem, decideHelper, fotoAufgabe, fotoWeiter } from '../lib/act.js';
+  import { start, finish, redo, cancel, join, dropEntry, redeem, decideHelper, fotoAufgabe, fotoWeiter, jokerSetzen } from '../lib/act.js';
   import { open, toast } from '../lib/ui.svelte.js';
   import { roomOf } from '../lib/rooms.js';
   import Extra from '../sheets/Extra.svelte';
@@ -20,10 +20,8 @@
   const hhmm = iso => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
   const isFoto = e => e.task_id === 'adhoc' && String(e.note || '').startsWith('foto');
   const roomName = e => (e.task_id === 'adhoc' ? (String(e.note || '').startsWith('foto:') && e.note.slice(5)) || 'Extra' : taskOf(e.task_id)?.room || 'Extra');
-  const ptsFor = e => (e.task_id === 'adhoc' ? e.points : L.ptsOf(taskOf(e.task_id))) + (e.fuer ? L.FUER_BONUS : 0);
   const locked = $derived(G.extrasLocked);
-  const lockHint = () => toast(G.rot ? `Deine Quote ist rot. Extras gehen erst wieder ab ${L.QUOTE.frei} %.` : `Erst deine Dienste, dann Extras. Noch ${G.myOpen.length} offen.`);
-  const q7 = $derived(plan ? L.quote({ entries: S.entries }, me.id, new Date(S.now), 7) : null);
+  const lockHint = () => toast(G.rot ? `Deine Woche ist rot. Extras gehen erst wieder ab ${L.QUOTE.frei} %.` : `Erst deine Dienste, dann Extras. Noch ${G.myOpen.length} offen.`);
 
   // Meins: nachbessern, läuft gerade, Dienste, Eigenes für mich
   const mine = $derived(S.entries.filter(e => L.involved(e, me.id)));
@@ -55,14 +53,20 @@
   const beforePlan = $derived(plan && d.getHours() < 4 && !my.duties.length); // vor 4 Uhr ist noch nicht verteilt
   const greet = $derived(d.getHours() < 11 ? 'Guten Morgen' : d.getHours() < 18 ? 'Hi' : 'Guten Abend');
   const left = $derived(plan ? my.duties.length - my.dutiesDone : Math.max(0, my.goal - my.goalPts));
-  const heroText = $derived(my.krank ? 'Du bist heute krank gemeldet. Gute Besserung! 🤒'
-    : my.frei ? 'Heute hast du frei. Genieß es!'
+  // Goldring: erst, wenn der eigene Ring voll ist (oder es heute nichts zu tun gab)
+  const goldOn = $derived(my.ring == null || my.ring >= 1 ? my.goldH : 0);
+  const heroTitle = $derived(my.krank ? 'Gute Besserung' : my.frei ? 'Heute hast du frei' : beforePlan ? 'Gleich geht es los'
+    : plan ? (!my.duties.length ? 'Heute keine Dienste' : left ? `Noch ${left} ${left === 1 ? 'Dienst' : 'Dienste'}` : 'Alles geschafft')
+    : !my.goal ? 'Heute hast du frei' : left ? 'Fast geschafft' : 'Ring voll');
+  const heroText = $derived(my.krank || my.frei ? (goldOn ? `Trotzdem ${Math.round(100 * goldOn)} % des Golds heute.` : 'Erhol dich gut.')
     : beforePlan ? 'Deine Dienste kommen um 4 Uhr.'
-    : plan ? (!my.duties.length ? 'Heute keine Dienste. Extras bringen trotzdem Punkte.' : left ? `Noch ${left} ${left === 1 ? 'Dienst' : 'Dienste'}, dann ist dein Tag geschafft.` : `Alles erledigt!${extrasDone ? ` Plus ${extrasDone} ${extrasDone === 1 ? 'Extra' : 'Extras'}.` : ''}`)
-    : !my.goal ? 'Heute hast du frei.' : left ? `Noch ${left} Punkte bis zum Tagesziel.` : 'Tagesziel geschafft!');
-  // Extras: offen, sobald die eigenen Dienste erledigt sind (oder es keine gibt)
-  let extrasOpen = $state(null);
-  const showExtras = $derived(extrasOpen ?? (openCount === 0));
+    : my.ring != null && my.ring < 1 ? 'Dann ist dein Ring voll. Danach holst du dir mit Extras Gold.'
+    : goldOn >= 0.999 ? 'Goldring voll: Die Extras heute hast nur du gemacht.' : goldOn ? `Dein Goldring: ${Math.round(100 * goldOn)} % aller Extras heute.` : 'Mit Extras holst du dir den Goldring.');
+  // Unterseiten statt langer Listen: Liegt noch, Extras, Heute erledigt
+  let view = $state(null);
+  const show = v => { view = v; scrollTo(0, 0); };
+  const TITLE = { offen: 'Liegt noch', extras: 'Extras für Gold', erledigt: 'Heute erledigt' };
+  const SUB = { offen: 'Hat keiner bekommen, jeder darf', extras: 'Wer mehr macht, bekommt mehr vom Goldring', erledigt: 'Deine Dienste und Extras von heute' };
 </script>
 
 {#snippet tile(name)}
@@ -77,31 +81,26 @@
 {/snippet}
 
 <div class="narrow">
+{#if !view}
   <section class="hero">
-    {#if plan}<Ring value={my.dutiesDone} goal={my.duties.length} size={64} />{:else}<Ring value={my.goalPts} goal={my.goal} size={64} />{/if}
+    <Rings white={my.ring} gold={goldOn} size={92} bad={G.rot} label={my.krank ? '🤒' : my.frei ? '🌴' : null} sub={plan && my.duties.length ? `${my.dutiesDone} von ${my.duties.length}` : ''} />
     <div class="grow">
-      <h1>{greet}, {me.name} {me.emoji}</h1>
+      <small class="hello">{greet}, {me.name} {me.emoji}</small>
+      <h1>{heroTitle}</h1>
       <p>{heroText}</p>
       <div class="hstats">
-        <span><Icon name="flame" size={14} />{my.streak} {my.streak === 1 ? 'Tag' : 'Tage'}</span>
-        <span><Icon name="star" size={14} />{my.today} heute</span>
-        <span><Icon name="trophy" size={14} />{my.week} Woche</span>
-        {#if q7?.pct != null}<button class="link" onclick={() => open(Woche)}><i class="qdot c-{L.quoteFarbe(q7.pct)}"></i>{q7.pct} % Quote</button>{/if}
+        {#if my.streak}<span><Icon name="flame" size={14} />{my.streak} {my.streak === 1 ? 'Tag' : 'Tage'}</span>{/if}
+        {#if my.joker}<span><Icon name="ticket" size={14} />{my.joker} Joker</span>{/if}
+        {#if my.q7?.pct != null}<button class="link" onclick={() => open(Woche)}><i class="qdot c-{L.quoteFarbe(my.q7.pct)}"></i>Woche {my.q7.pct} %</button>{/if}
       </div>
     </div>
   </section>
 
   {#if G.rot}
-    <button class="note c-bad" onclick={() => open(Woche)}><Icon name="lock" size={17} /><span class="grow">Deine Quote ist rot ({S.sperren[me.id]?.pct ?? q7?.pct} %). Keine Extras, kein Einlösen, kein freier Tag, bis du wieder bei {L.QUOTE.frei} % bist. Erledige deine Dienste und das Nachholen.</span><Icon name="chevron-right" size={16} /></button>
+    <button class="note c-bad" onclick={() => open(Woche)}><Icon name="lock" size={17} /><span class="grow">Deine Woche ist rot ({S.sperren[me.id]?.pct ?? my.q7?.pct} %). Keine Extras, kein Joker, kein freier Tag, bis du wieder bei {L.QUOTE.frei} % bist.</span><Icon name="chevron-right" size={16} /></button>
   {/if}
-  <button class="foto-big" class:locked onclick={fotoAufgabe}>
-    <span class="fb-ic"><Icon name={locked ? 'lock' : 'camera'} size={26} /></span>
-    <span class="grow"><b>Foto-Aufgabe</b><small>{locked ? (G.rot ? 'Gesperrt, deine Quote ist rot' : 'Erst deine Dienste, dann Extras') : 'Vorher-Foto, erledigen, Nachher-Foto. Claude erkennt, was du gemacht hast.'}</small></span>
-    <Icon name="chevron-right" size={18} />
-  </button>
-
   {#if !plan && my.bank > 0 && left > 0 && !my.frei}
-    <button class="note c-brand" onclick={() => confirm(`${Math.min(my.bank, left)} Punkte vom Konto einlösen? Dann ist das Tagesziel geschafft.`) && redeem()}><Icon name="piggy-bank" size={17} /><span class="grow">{Math.min(my.bank, left)} Punkte vom Konto einlösen</span><Icon name="chevron-right" size={16} /></button>
+    <button class="note c-brand" onclick={() => confirm('Vom Konto einlösen? Dann ist dein Ring heute voll.') && redeem()}><Icon name="piggy-bank" size={17} /><span class="grow">Vom Konto einlösen, Ring füllen</span><Icon name="chevron-right" size={16} /></button>
   {/if}
   {#if washTomorrow && !washToday}<div class="note c-info"><Icon name="shirt" size={17} /><span>Morgen ist dein Waschtag</span></div>{/if}
   {#if royals.length}
@@ -113,12 +112,12 @@
   {/if}
 
   {#if openCount}
-    <div class="sec-h"><h2>{plan ? 'Deine Dienste' : 'Meins'}</h2><span class="cnt">{plan ? `${my.dutiesDone} von ${my.duties.length} erledigt` : `${openCount} offen`}</span></div>
+    <div class="sec-h"><h2>{plan ? 'Deine Dienste' : 'Für dich'}</h2><span class="cnt">{plan ? `${my.dutiesDone} von ${my.duties.length}` : `${openCount} offen`}</span></div>
     <section class="card list tasks">
       {#each fix as e (e.id)}
         <div class="row" data-anchor={e.id}>
           <span class="tile c-warn"><Icon name="rotate-ccw" /></span>
-          <div class="grow"><b>{e.title}</b><small><span class="late">Nur teilweise: halbe Punkte abgezogen, zählt halb, bis du nachbesserst</span>{e.review_note ? `: ${e.review_note}` : ''}</small></div>
+          <div class="grow"><b>{e.title}</b><small><span class="late">Nur teilweise: kostet Gold, zählt halb, bis du nachbesserst</span>{e.review_note ? `: ${e.review_note}` : ''}</small></div>
           {@render go(() => redo(e), 'Neues Nachher-Foto', 'camera', 'warn')}
         </div>
       {/each}
@@ -150,14 +149,15 @@
       {#each duties as e (e.id)}
         <div class="row" data-anchor={e.id}>
           {@render tile(roomName(e))}
-          <div class="grow"><b>{e.title}</b><small><span class="pts">+{ptsFor(e)}</span>{e.fuer ? ` · für ${mName(e.fuer)}` : e.created_by === 'plan' ? '' : e.note === 'koch' ? ' · wer kocht, räumt auf' : ` · von ${mName(e.created_by)}`}{#if L.dutyDay(e) < c.today}{' · '}<span class="late">seit {L.DAYS[L.isoDay(new Date(e.created_at))]}</span>{/if}</small></div>
+          <div class="grow"><b>{e.title}</b><small>{roomName(e)}{e.fuer ? ` · für ${mName(e.fuer)}` : e.created_by === 'plan' ? '' : e.note === 'koch' ? ' · wer kocht, räumt auf' : ` · von ${mName(e.created_by)}`}{#if L.dutyDay(e) < c.today}{' · '}<span class="late">seit {L.DAYS[L.isoDay(new Date(e.created_at))]}</span>{/if}</small></div>
+          {#if my.joker && e.status === 'todo' && !G.rot}<button class="icb" onclick={() => jokerSetzen(e, my.joker)} aria-label="Joker einsetzen" title="Joker einsetzen"><Icon name="ticket" size={16} /></button>{/if}
           {@render go(() => start({ entry: e }))}
         </div>
       {/each}
       {#each personal as t (t.id)}
         <div class="row" data-anchor={t.id}>
           {@render tile(t.room)}
-          <div class="grow"><b>{t.title}</b><small><span class="pts">+{L.ptsOf(t)}</span> · nur für dich{t.freq === 'monthly' ? ' · bis Monatsende' : t.freq === 'weekend' ? ' · dieses Wochenende' : ''}</small></div>
+          <div class="grow"><b>{t.title}</b><small>nur für dich{t.freq === 'monthly' ? ' · bis Monatsende' : t.freq === 'weekend' ? ' · dieses Wochenende' : ''}</small></div>
           {@render go(() => start({ task: t }))}
         </div>
       {/each}
@@ -165,32 +165,54 @@
         {#each ownExtras as e (e.id)}
           <div class="row" data-anchor={e.id}>
             <span class="tile c-brand"><Icon name="sparkles" /></span>
-            <div class="grow"><b>{e.title}</b><small><span class="pts">+{ptsFor(e)}</span> · Extra</small></div>
+            <div class="grow"><b>{e.title}</b><small>selbst eingetragen</small></div>
             <button class="icb" onclick={() => dropEntry(e)} aria-label="Von der Liste nehmen"><Icon name="x" size={16} /></button>
             {@render go(() => start({ entry: e }))}
           </div>
         {/each}
       {/if}
     </section>
-  {:else if plan && my.duties.length && !my.frei}
-    <section class="card done-card"><span class="big">🎉</span><div><b>Alle Dienste erledigt!</b><small>Deine Serie läuft. Extras bringen Punkte obendrauf.</small></div></section>
   {/if}
 
-  {#if doneToday.length}
-    <details class="card list fold">
-      <summary><Icon name="circle-check" />Heute erledigt <span class="cnt grow">{doneToday.length}{extrasDone ? ` · davon ${extrasDone} ${extrasDone === 1 ? 'Extra' : 'Extras'}` : ''}</span><Icon name="chevron-down" size={16} /></summary>
-      {#each doneToday as e (e.id)}
-        <div class="row">
-          <span class="tile c-ok"><Icon name="check" /></span>
-          <div class="grow"><b>{e.title}</b><small>{hhmm(e.after_at)} Uhr{e.helpers.length ? ' · im Team' : ''}{plan ? (L.isDuty(e) ? ' · Dienst' : ' · Extra') : ''}</small></div>
-          <span class="pts">+{L.shares(e)[me.id] ?? e.points}</span>
-        </div>
-      {/each}
-    </details>
-  {/if}
+  <div class="sec-h"><h2>Mehr</h2></div>
+  <section class="card list menu">
+    <button class="row" onclick={locked ? lockHint : fotoAufgabe}>
+      <span class="tile c-brand"><Icon name={locked ? 'lock' : 'camera'} /></span>
+      <span class="grow"><b>Foto-Aufgabe</b><small>{locked ? (G.rot ? 'Gesperrt, deine Woche ist rot' : 'Erst deine Dienste') : 'Vorher, nachher, Claude erkennt es'}</small></span>
+      <Icon name="chevron-right" size={16} />
+    </button>
+    {#if freeDuties.length || others.length}
+      <button class="row" onclick={() => show('offen')}>
+        <span class="tile c-warn"><Icon name="circle-alert" /></span>
+        <span class="grow"><b>{plan && freeDuties.length ? 'Liegt noch' : 'Gerade dran'}</b><small>{plan && freeDuties.length ? 'hat keiner, jeder darf' : 'andere putzen gerade, hilf mit'}</small></span>
+        <span class="num">{freeDuties.length + others.length}</span><Icon name="chevron-right" size={16} />
+      </button>
+    {/if}
+    <button class="row" onclick={() => show('extras')}>
+      <span class="tile c-gold"><Icon name="sparkles" /></span>
+      <span class="grow"><b>{plan ? 'Extras für Gold' : 'Offen für alle'}</b><small>{plan && locked ? 'erst deine Dienste' : 'was du zusätzlich machen kannst'}</small></span>
+      <span class="num">{extras.length + (plan ? ownExtras.length : 0)}</span><Icon name="chevron-right" size={16} />
+    </button>
+    {#if doneToday.length}
+      <button class="row" onclick={() => show('erledigt')}>
+        <span class="tile c-ok"><Icon name="circle-check" /></span>
+        <span class="grow"><b>Heute erledigt</b><small>{extrasDone ? `davon ${extrasDone} ${extrasDone === 1 ? 'Extra' : 'Extras'}` : 'deine Dienste und Extras'}</small></span>
+        <span class="num">{doneToday.length}</span><Icon name="chevron-right" size={16} />
+      </button>
+    {/if}
+  </section>
 
-  {#if freeDuties.length || others.length}
-    <div class="sec-h"><h2>{plan && freeDuties.length ? 'Noch offen' : 'Gerade dran'}</h2>{#if plan && freeDuties.length}<span class="cnt">hat niemand, jeder darf</span>{/if}</div>
+  <div class="foot-links">
+    <button class="link" onclick={() => open(Help)}><Icon name="circle-help" size={15} />So funktioniert's</button>
+    <button class="link" onclick={() => open(Krank)}><Icon name="thermometer" size={15} />{my.krank ? 'Krankmeldung' : 'Krank melden'}</button>
+  </div>
+{:else}
+  <div class="top">
+    <button class="icb lg" onclick={() => show(null)} aria-label="Zurück"><Icon name="arrow-left" /></button>
+    <div class="grow"><h1>{TITLE[view]}</h1><p class="sub">{SUB[view]}</p></div>
+    {#if view === 'extras'}<button class="btn sec sm" onclick={() => open(Extra)}><Icon name="plus" size={16} />Eigene</button>{/if}
+  </div>
+  {#if view === 'offen'}
     <section class="card list tasks">
       {#each others as e (e.id)}
         <div class="row">
@@ -203,57 +225,64 @@
       {#each freeDuties as t (t.id)}
         <div class="row">
           {@render tile(t.room)}
-          <div class="grow"><b>{t.title}</b><small><span class="pts">+{L.ptsOf(t)}</span> · ~{t.minutes} Min{#if L.overdueInPeriod(t, d)}{' · '}<span class="late">liegt {L.lateLabel(t)}</span>{/if}</small></div>
+          <div class="grow"><b>{t.title}</b><small>{t.room} · ~{t.minutes} Min{#if L.overdueInPeriod(t, d)}{' · '}<span class="late">liegt {L.lateLabel(t)}</span>{/if}</small></div>
           {@render go(() => start({ task: t }))}
+        </div>
+      {:else}
+        <p class="empty">Nichts mehr offen.</p>
+      {/each}
+    </section>
+  {:else if view === 'extras'}
+    {#if plan && locked}<button class="note c-warn" onclick={lockHint}><Icon name="lock" size={17} /><span class="grow">{G.rot ? 'Deine Woche ist rot, Extras sind gesperrt.' : `Erst deine Dienste, dann Extras. Noch ${G.myOpen.length} offen.`}</span></button>{/if}
+    {#if rooms.length > 1}
+      <div class="filter">
+        <button class:on={room === 'alle'} onclick={() => (room = 'alle')}>Alle</button>
+        {#each rooms as r (r)}<button class:on={room === r} onclick={() => (room = r)}><Icon name={roomOf(r, S.settings).icon} size={15} />{r}</button>{/each}
+      </div>
+    {/if}
+    <section class="card list tasks">
+      {#if plan}
+        {#each ownExtras as e (e.id)}
+          <div class="row">
+            <span class="tile c-brand"><Icon name="sparkles" /></span>
+            <div class="grow"><b>{e.title}</b><small>selbst eingetragen</small></div>
+            <button class="icb" onclick={() => dropEntry(e)} aria-label="Von der Liste nehmen"><Icon name="x" size={16} /></button>
+            {@render extraGo(() => start({ entry: e }))}
+          </div>
+        {/each}
+      {/if}
+      {#each extras.filter(t => inRoom(t.room)) as t (t.id)}
+        <div class="row">
+          {@render tile(t.room)}
+          <div class="grow"><b>{t.title}</b><small>{t.room} · ~{t.minutes} Min{#if L.overdueInPeriod(t, d)}{' · '}<span class="late">liegt {L.lateLabel(t)}</span>{/if}{G.kid ? (t.leicht ? ' · leicht' : ' · mit Hilfe') : ''}</small></div>
+          {#if plan}{@render extraGo(() => start({ task: t }))}{:else}{@render go(() => start({ task: t }))}{/if}
+        </div>
+      {:else}
+        {#if !ownExtras.length}<p class="empty">Alles erledigt. Die Bude glänzt! ✨</p>{/if}
+      {/each}
+    </section>
+    {#if early.length}
+      <div class="sec-h"><h2>Später dran</h2><span class="cnt">schon vorziehen?</span></div>
+      <section class="card list tasks">
+        {#each early as t (t.id)}
+          <div class="row">
+            {@render tile(t.room)}
+            <div class="grow"><b>{t.title}</b><small>{t.freq === 'weekly' ? `eigentlich ${L.DAYS[t.day || 1]}` : `ab dem ${t.day || 1}.`}</small></div>
+            {#if plan && !t.pflicht && locked}{@render extraGo(() => {})}{:else}{@render go(() => start({ task: t }), 'Jetzt machen', 'camera', 'sec')}{/if}
+          </div>
+        {/each}
+      </section>
+    {/if}
+  {:else}
+    <section class="card list">
+      {#each doneToday as e (e.id)}
+        <div class="row">
+          <span class="tile c-ok"><Icon name="check" /></span>
+          <div class="grow"><b>{e.title}</b><small>{hhmm(e.after_at)} Uhr{e.helpers.length ? ' · im Team' : ''}{plan ? (L.isDuty(e) ? ' · Dienst' : ' · Extra') : ''}</small></div>
+          {#if plan && !L.isDuty(e)}<span class="gold-ic"><Icon name="sparkles" size={16} /></span>{/if}
         </div>
       {/each}
     </section>
   {/if}
-
-  <details class="card list fold extras" open={showExtras} ontoggle={e => (extrasOpen = e.currentTarget.open)}>
-    <summary><Icon name="sparkles" />{plan ? 'Extras' : 'Offen für alle'} <span class="cnt grow">{#if plan && locked}<Icon name="lock" size={12} /> erst deine Dienste{:else}{extras.length + (plan ? ownExtras.length : 0)}{/if}</span><Icon name="chevron-down" size={16} /></summary>
-    <div class="row xtools">
-      {#if rooms.length > 1}
-        <div class="filter grow">
-          <button class:on={room === 'alle'} onclick={() => (room = 'alle')}>Alle</button>
-          {#each rooms as r (r)}<button class:on={room === r} onclick={() => (room = r)}><Icon name={roomOf(r, S.settings).icon} size={15} />{r}</button>{/each}
-        </div>
-      {:else}<span class="grow"></span>{/if}
-      <button class="btn sec sm" onclick={() => open(Extra)}><Icon name="plus" size={16} />Eigene</button>
-    </div>
-    {#if plan}
-      {#each ownExtras as e (e.id)}
-        <div class="row">
-          <span class="tile c-brand"><Icon name="sparkles" /></span>
-          <div class="grow"><b>{e.title}</b><small><span class="pts">+{ptsFor(e)}</span> · selbst eingetragen</small></div>
-          <button class="icb" onclick={() => dropEntry(e)} aria-label="Von der Liste nehmen"><Icon name="x" size={16} /></button>
-          {@render extraGo(() => start({ entry: e }))}
-        </div>
-      {/each}
-    {/if}
-    {#each extras.filter(t => inRoom(t.room)) as t (t.id)}
-      <div class="row">
-        {@render tile(t.room)}
-        <div class="grow"><b>{t.title}</b><small><span class="pts">+{L.ptsOf(t)}</span> · ~{t.minutes} Min{#if L.overdueInPeriod(t, d)}{' · '}<span class="late">liegt {L.lateLabel(t)}</span>{/if}{G.kid ? (t.leicht ? ' · leicht' : ' · mit Hilfe') : ''}</small></div>
-        {#if plan}{@render extraGo(() => start({ task: t }))}{:else}{@render go(() => start({ task: t }))}{/if}
-      </div>
-    {:else}
-      {#if !ownExtras.length}<p class="empty">Alles erledigt. Die Bude glänzt! ✨</p>{/if}
-    {/each}
-    {#if early.length}
-      <p class="sub-h">Später dran, schon vorziehen?</p>
-      {#each early as t (t.id)}
-        <div class="row">
-          {@render tile(t.room)}
-          <div class="grow"><b>{t.title}</b><small><span class="pts">+{L.ptsOf(t)}</span> · {t.freq === 'weekly' ? `eigentlich ${L.DAYS[t.day || 1]}` : `ab dem ${t.day || 1}.`}</small></div>
-          {#if plan && !t.pflicht && locked}{@render extraGo(() => {})}{:else}{@render go(() => start({ task: t }), 'Jetzt machen', 'camera', 'sec')}{/if}
-        </div>
-      {/each}
-    {/if}
-  </details>
-
-  <div class="foot-links">
-    <button class="link" onclick={() => open(Help)}><Icon name="circle-help" size={15} />So funktioniert's</button>
-    <button class="link" onclick={() => open(Krank)}><Icon name="thermometer" size={15} />{my.krank ? 'Krankmeldung' : 'Krank melden'}</button>
-  </div>
+{/if}
 </div>

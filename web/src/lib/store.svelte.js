@@ -43,6 +43,8 @@ const calc = $derived.by(() => {
   const st = { members: S.members, tasks: S.tasks, entries: S.entries, settings: S.settings, tage: S.tage };
   const d = new Date(S.now), ix = L.buildIndex(st), plan = L.planOn(st.settings, d);
   const dy = L.dayTotals(st, d), wk = L.weekPoints(st, d), mo = L.monthPoints(st, d), per = {};
+  // Ringe (Felix, 11.12.2026): Goldanteil heute und in den letzten 7 Tagen
+  const gH = L.goldShares(L.goldDay(st, d)), g7 = L.goldShares(L.goldTage(st, d, 7));
   for (const m of S.members) {
     const duties = plan ? L.dutiesOn(ix, m.id, d, d) : [];
     per[m.id] = {
@@ -55,7 +57,9 @@ const calc = $derived.by(() => {
       goal: plan ? 0 : L.goalOf(st, m, d), goalPts: L.dayPoints(ix, m.id, d), bank: plan ? 0 : L.bank(ix, m, st, d),
       frei: L.hasFrei(ix, m.id, d), // heute frei bekommen (auch krank)
       krank: L.isKrank(ix, m.id, d), // heute krank gemeldet
+      goldH: gH[m.id] || 0, gold7: g7[m.id] || 0, q7: plan ? L.quote(st, m.id, d, 7) : null, joker: plan ? L.joker(st, m.id, d) : 0,
     };
+    per[m.id].ring = L.ringHeute(per[m.id]);
   }
   return { st, d, ix, per, plan, today: L.dKey(d) };
 });
