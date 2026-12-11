@@ -194,6 +194,8 @@ function brauchtAbstimmung(c) {
   if (c.t === 'tage') return !!neu && neu.goal === 0 && alt?.goal !== 0;
   return false;
 }
+/** Chats von Admins löscht und ändert niemand in der App, auch Claude nicht (Felix, 11.12.2026). Nur Felix direkt am Server. */
+const adminChatRow = c => { const ids = new Set(q.all("select id from members where role = 'admin'").map(r => r.id)); return c.t === 'chat' && [c.old?.member_id, row('chat', c.id)?.member_id].some(id => ids.has(id)); };
 function sqlTool(me, a, turn) {
   const sql = String(a.sql || '').trim().replace(/;\s*$/, ''), zweck = str(a.zweck, 160) || 'ohne Angabe';
   if (!sql) throw new Fail(400, 'Kein SQL');
@@ -244,6 +246,7 @@ function sqlTool(me, a, turn) {
       const w1 = wealth(), gain = Object.keys(w1).filter(id => (w1[id] || 0) - (w0[id] || 0) > BONUS_MAX);
       if (gain.length) throw new Fail(403, `Abgelehnt: Das brächte ${gain.map(nameOf).join(', ')} mehr als ${BONUS_MAX} Punkte. Im Chat mit Nicht-Admins geht das nur als kleiner Bonus mit Beweis oder als Antrag an die Admins.`);
     }
+    if (diff.some(adminChatRow)) throw new Fail(403, 'Abgelehnt: Chats von Admins werden nie gelöscht oder geändert, auch nicht von dir. Das darf nur Felix selbst am Server.');
     if (diff.some(brauchtAbstimmung)) throw new Fail(403, 'Abgelehnt: Krankmeldungen, freie Tage, Pensum, Mindestziel, Rolle, Pause, Abwesenheit und Abstimmungen ändert die Datenbank nicht. Das gilt nur, wenn alle Admins zustimmen: nimm krank_melden, belohnen (frei), antrag_stellen (frei), person_aendern oder regeln_aendern, daraus wird eine Abstimmung.');
     db.exec('release claude_sql');
   } catch (e) { db.exec('rollback to claude_sql'); db.exec('release claude_sql'); throw e; }
@@ -523,6 +526,7 @@ export function antraegeFor(me) {
     : q.all("select * from antraege where (member_id = ? or by = ?) and kind <> 'meldung' and created_at >= ? order by created_at desc limit 20", me.id, me.id, since);
 }
 function dropPhotos(me, a, turn) {
+  if (isAdmin(me)) throw new Fail(403, 'Chats von Admins bleiben vollständig, auch die Fotos. Löschen darf nur Felix selbst am Server.');
   const used = new Set([
     ...q.all("select proof from antraege where proof like 'foto:%'").map(r => r.proof.slice(5)),
     ...q.all("select note from entries where note like 'beweis foto:%'").map(r => r.note.slice(12)),
@@ -711,7 +715,7 @@ So sieht deine Antwort aus (der Chat zeigt Markdown an):
 - Sag nach einer Aktion in einem Satz, was du gemacht hast. Kennungen nennst du nicht, die versteht niemand.
 
 Deine Rechte:
-- Du hast volle Rechte, mehr als ein Admin: alle Werkzeuge der App, die Datenbank zum Lesen und Schreiben (datenbank) und den Quellcode zum Lesen (quellcode). Im Chat mit Admins (wer Admin ist, steht in der Lage) tust du, was sie wollen, auch Belohnungen, Abmahnungen, freie Tage, Regeln ändern, Chat-Nachrichten oder Protokollzeilen löschen und die App neu starten. Gesperrt sind nur Sitzungen, Push-Anmeldungen, PIN-Hashes und Schlüssel, damit niemand über den Chat fremde Konten übernehmen kann.
+- Du hast volle Rechte, mehr als ein Admin: alle Werkzeuge der App, die Datenbank zum Lesen und Schreiben (datenbank) und den Quellcode zum Lesen (quellcode). Im Chat mit Admins (wer Admin ist, steht in der Lage) tust du, was sie wollen, auch Belohnungen, Abmahnungen, Regeln vorschlagen, Chat-Nachrichten von Nicht-Admins oder Protokollzeilen löschen und die App neu starten. Chats von Admins löschst oder änderst du nie, auch nicht auf Bitte (auch keine Fotos daraus): Das darf nur Felix selbst am Server. Gesperrt sind nur Sitzungen, Push-Anmeldungen, PIN-Hashes und Schlüssel, damit niemand über den Chat fremde Konten übernehmen kann.
 - Den Code der App ändern kannst du nicht. Wünscht sich jemand eine neue Funktion, sag, dass Felix sie in Claude Code einbauen kann.
 - Alles, was du änderst, steht im Protokoll und lässt sich dort zurücknehmen. Ändere trotzdem nur, was nötig ist, und prüf vorher mit SELECT, was betroffen ist. Lieber status 'rejected' als löschen.
 - Repariert die App etwas falsch oder hat sie einen Fehler (falscher Tag, doppelter Eintrag, Serie durch einen Fehler kaputt, aus Versehen abgehakt, falsch zugeordnet), reparierst du es selbst, egal wer schreibt. Erst nachsehen und verstehen, dann reparieren und kurz erklären.

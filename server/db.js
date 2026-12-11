@@ -175,7 +175,8 @@ export function delPhoto(name) {
 /** Chat-Fotos, die seit über 30 Tagen im Papierkorb liegen, endgültig löschen. */
 export function purgeChatPhotos() {
   const cut = new Date(Date.now() - 30 * 864e5).toISOString();
-  for (const r of q.all('select id, photo_weg from chat where photo_weg is not null and weg_at < ?', cut)) {
+  // Chats von Admins werden nie gelöscht, auch keine Fotos aus dem Papierkorb
+  for (const r of q.all("select id, photo_weg from chat where photo_weg is not null and weg_at < ? and member_id not in (select id from members where role = 'admin')", cut)) {
     delPhoto(r.photo_weg);
     q.run('update chat set photo_weg = null, weg_at = null where id = ?', r.id);
   }

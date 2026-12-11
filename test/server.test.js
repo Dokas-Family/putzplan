@@ -617,13 +617,20 @@ test('Claude mit vollen Rechten: Datenbank lesen und reparieren, Schutz gegen Mo
     r = await mia.post('/api/chat', { text: `!code ${p}` });
     assert.match(said(r), /gibt es nicht/, p);
   }
-  // Chat-Nachrichten löschen: im Chat mit Admins ja (kommt sofort weg), sonst nicht
+  // Chat-Nachrichten löschen: im Chat mit Nicht-Admins nie; Chats von Admins nie, auch nicht im Chat mit Admins
   r = await mia.post('/api/chat', { text: `!sql delete from chat where member_id = '${MIA}'` });
   assert.match(said(r), /Geht nicht/);
+  const miaMsg = (await mia.get('/api/chat')).messages.at(-1);
+  r = await admin.post('/api/chat', { text: `!sql delete from chat where id = '${miaMsg.id}'` });
+  assert.ok(r.changes.some(c => c.t === 'chat' && c.del === miaMsg.id), 'Chats von Nicht-Admins darf ein Admin löschen lassen');
   const hi = await admin.post('/api/chat', { text: 'Bitte löschen' });
   r = await admin.post('/api/chat', { text: `!sql delete from chat where id = '${hi.id}'` });
-  assert.ok(r.changes.some(c => c.t === 'chat' && c.del === hi.id));
-  assert.ok(!(await admin.get('/api/chat')).messages.some(x => x.id === hi.id));
+  assert.match(said(r), /nie gelöscht/);
+  r = await admin.post('/api/chat', { text: `!sql update chat set text = 'anders' where id = '${hi.id}'` });
+  assert.match(said(r), /nie gelöscht/);
+  assert.ok((await admin.get('/api/chat')).messages.some(x => x.id === hi.id && x.text === 'Bitte löschen'));
+  r = await admin.post('/api/chat', { text: '!fotoweg' });
+  assert.match(said(r), /bleiben vollständig/);
 });
 
 test('Krank melden: erst nach Zustimmung der Admins, zählt wie frei, Admins auch für andere, wieder gesund ab morgen', async () => {
