@@ -493,6 +493,7 @@ export function antragText(a) {
 }
 /** Anträge gehen an die Person (und wer ihn gestellt hat) und die Admins, Meldungen nur an die Admins. */
 const emitAntrag = a => {
+  a = out('antraege', a);
   if (a.kind === 'meldung') return emitTo(CLAUDE.id, 'antraege', a); // an "Claude" ist kein Gerät angemeldet: kommt nur bei Admins an
   emitTo(a.member_id, 'antraege', a);
   if (a.by && a.by !== a.member_id) emitTo(a.by, 'antraege', a);
@@ -581,8 +582,8 @@ on('POST', '/api/antraege/:id/decide', 'admin', ({ p, body, me }) => ({ antrag: 
 export function antraegeFor(me) {
   const since = new Date(Date.now() - 14 * 864e5).toISOString();
   return me.role === 'admin'
-    ? q.all("select * from antraege where status = 'offen' or created_at >= ? order by created_at desc limit 60", since)
-    : q.all("select * from antraege where (member_id = ? or by = ?) and kind <> 'meldung' and created_at >= ? order by created_at desc limit 20", me.id, me.id, since);
+    ? q.all("select * from antraege where status = 'offen' or created_at >= ? order by created_at desc limit 60", since).map(r => out('antraege', r))
+    : q.all("select * from antraege where (member_id = ? or by = ?) and kind <> 'meldung' and created_at >= ? order by created_at desc limit 20", me.id, me.id, since).map(r => out('antraege', r)); // Abstimmungen: Stimmen und Vorschlag als Objekt, sonst stürzt die App beim Start ab (11.12.2026)
 }
 function dropPhotos(me, a, turn) {
   if (isAdmin(me) || me.aufsicht) throw new Fail(403, 'Chats von Admins bleiben vollständig, auch die Fotos. Löschen darf nur Felix selbst am Server.');

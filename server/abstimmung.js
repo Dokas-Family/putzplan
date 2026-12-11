@@ -41,6 +41,7 @@ function log(me, text) {
   emit('log', row('log', Number(r.lastInsertRowid)), { adminOnly: true });
 }
 const emitA = a => {
+  a = out('antraege', a);
   emitTo(a.member_id, 'antraege', a);
   if (a.by && a.by !== a.member_id) emitTo(a.by, 'antraege', a);
 };

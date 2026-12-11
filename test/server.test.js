@@ -893,3 +893,14 @@ test('Einmalige Aufgabe mit Startdatum: erst ab dem Tag dran', () => {
   assert.equal(L.abText(t), 'ab 15.12.');
   assert.equal(L.dueOn({ freq: 'einmal', day: 1 }, new Date(2026, 0, 1, 12)), true);
 });
+
+test('Offene Abstimmung kommt mit Stimmen und Vorschlag als Objekt in der App an (sonst hängt sie beim Start)', async () => {
+  const r = await mia.put('/api/settings', { tagesziel: 17 });
+  assert.ok(r.abstimmung && !r.angenommen);
+  for (const who of [admin, mia]) {
+    const a = (await who.get('/api/state')).antraege.find(x => x.id === r.abstimmung.id);
+    assert.equal(typeof a.stimmen, 'object');
+    assert.equal(typeof a.vorschlag, 'object');
+  }
+  await admin.post(`/api/antraege/${r.abstimmung.id}/decide`, { accept: false });
+});

@@ -91,7 +91,7 @@ export const G = {
   /** Offene Anträge, die Claude für die Admins gestellt hat. */
   get openAntraege() { return S.antraege.filter(a => a.status === 'offen'); },
   /** Offen und wartet auf mich (bei Abstimmungen: ich habe noch nicht abgestimmt). */
-  get todoAntraege() { return S.antraege.filter(a => a.status === 'offen' && !(a.kind === 'abstimmung' && ((a.stimmen && S.meId in a.stimmen) || (a.vorschlag?.freigabe && [a.by, a.member_id].includes(S.meId))))); },
+  get todoAntraege() { return S.antraege.filter(a => a.status === 'offen' && !(a.kind === 'abstimmung' && ((a.stimmen && typeof a.stimmen === 'object' && S.meId in a.stimmen) || (a.vorschlag?.freigabe && [a.by, a.member_id].includes(S.meId))))); },
   /** Hat Claude mir geschrieben, seit ich zuletzt im Chat war? */
   get chatNew() {
     const mine = S.chat.findLast(m => m.member_id === S.meId && m.role === 'claude')?.created_at || '';
