@@ -64,8 +64,13 @@ export function periodOf(t, d) {
   if (t.id === 'adhoc') return dKey(d);
   switch (t.freq) { case 'weekly': case 'weekend': return weekKey(d); case 'monthly': return mKey(d); case 'einmal': return 'einmal'; default: return dKey(d); }
 }
+/** Einmalige Aufgaben können ein Startdatum haben: day = JJJJMMTT (z. B. 20261215), vorher sind sie nicht dran. */
+export const einmalAb = t => (t?.freq === 'einmal' && +t.day > 20000000 ? +t.day : 0);
+const vorStart = (t, d) => einmalAb(t) > +dKey(d).replaceAll('-', '');
+export const abText = t => { const n = einmalAb(t); return n ? `ab ${String(n % 100).padStart(2, '0')}.${String(Math.floor(n / 100) % 100).padStart(2, '0')}.` : ''; };
 export function activeOn(t, d) {
   const wd = isoDay(d);
+  if (vorStart(t, d)) return false;
   if (t.freq === 'weekdays') return wd <= 5;
   if (t.freq === 'weekend') return wd >= 6;
   if (t.freq === 'tage') return onDay(t, d);
@@ -73,6 +78,7 @@ export function activeOn(t, d) {
 }
 export function dueOn(t, d) {
   const wd = isoDay(d);
+  if (vorStart(t, d)) return false;
   switch (t.freq) {
     case 'daily': case 'einmal': return true; // einmalig: offen, bis es erledigt ist, danach schaltet es sich aus
     case 'weekdays': return wd <= 5;

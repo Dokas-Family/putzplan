@@ -67,7 +67,9 @@
   <label class="f" for="t-day">An welchem Tag?</label>
   <select id="t-day" class="inp" bind:value={f.day}>{#each [1, 2, 3, 4, 5, 6, 7] as i (i)}<option value={i}>{DAYS[i]}</option>{/each}</select>
 {:else if f.freq === 'einmal'}
-  <p class="hint" style="margin-top:6px">Ist ab sofort offen, bis jemand sie erledigt. Danach verschwindet sie von selbst (unter „Aufgaben“ lässt sie sich wieder einschalten).</p>
+  <label class="f" for="t-ab">Ab wann? (leer heißt ab sofort)</label>
+  <input id="t-ab" class="inp" type="date" value={+f.day > 20000000 ? `${String(f.day).slice(0, 4)}-${String(f.day).slice(4, 6)}-${String(f.day).slice(6, 8)}` : ''} oninput={ev => (f.day = ev.currentTarget.value ? +ev.currentTarget.value.replaceAll('-', '') : 0)} />
+  <p class="hint" style="margin-top:6px">Ist ab dann offen, bis jemand sie erledigt. Danach verschwindet sie von selbst (unter „Aufgaben“ lässt sie sich wieder einschalten).</p>
 {:else if f.freq === 'monthly'}
   <label class="f" for="t-day">Ab welchem Tag im Monat? (1 bis 28)</label>
   <input id="t-day" class="inp" type="number" min="1" max="28" bind:value={f.day} />

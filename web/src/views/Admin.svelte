@@ -18,7 +18,7 @@
   const tasks = $derived(S.tasks.filter(t => !t.proposed_by).sort((a, b) => a.room.localeCompare(b.room) || a.title.localeCompare(b.title)));
   const rooms = $derived([...new Set(tasks.map(t => t.room))]);
   const shown = $derived(tasks.filter(t => (room === 'alle' || t.room === room) && (only === 'alle' || (only === 'dienst' ? t.pflicht && !t.per_person : !t.pflicht && !t.per_person)) && t.title.toLowerCase().includes(search.trim().toLowerCase())));
-  const meta = t => `${t.freq === 'tage' ? L.daysOf(t).map(i => L.DAYS_SHORT[i]).join(', ') : L.FREQ[t.freq]}${t.freq === 'weekly' ? ` (${L.DAYS_SHORT[t.day || 1]})` : t.freq === 'monthly' ? ` (ab ${t.day || 1}.)` : ''} · ${t.minutes} Min · ${L.ptsOf(t)} P${t.leicht ? ' · auch für Kinder' : ''}${t.per_person ? ' · jeder für sich' : ''}`;
+  const meta = t => `${t.freq === 'tage' ? L.daysOf(t).map(i => L.DAYS_SHORT[i]).join(', ') : L.FREQ[t.freq]}${t.freq === 'weekly' ? ` (${L.DAYS_SHORT[t.day || 1]})` : t.freq === 'monthly' ? ` (ab ${t.day || 1}.)` : L.einmalAb(t) ? ` (${L.abText(t)})` : ''} · ${t.minutes} Min · ${L.ptsOf(t)} P${t.leicht ? ' · auch für Kinder' : ''}${t.per_person ? ' · jeder für sich' : ''}`;
   const kind = t => (t.per_person ? null : t.pflicht ? ['brand', 'Dienst'] : ['warn', 'Extra']);
   let only = $state('alle'); // alle | dienst | extra
   const toggle = t => tryDo(() => post(`/tasks/${t.id}/active`, { active: !t.active }));

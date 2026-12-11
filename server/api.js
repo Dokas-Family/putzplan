@@ -474,7 +474,7 @@ function taskDiff(old, f) {
 }
 const taskFields = (b, old) => {
   const f = {
-    title: str(b.title, 120), room: str(b.room, 40) || 'Extra', freq: L.FREQ[b.freq] ? b.freq : 'daily', day: b.freq === 'tage' ? int(b.day, 1, 127, 9) : int(b.day, 0, 28, 0),
+    title: str(b.title, 120), room: str(b.room, 40) || 'Extra', freq: L.FREQ[b.freq] ? b.freq : 'daily', day: b.freq === 'tage' ? int(b.day, 1, 127, 9) : b.freq === 'einmal' ? int(b.day, 0, 99991231, 0) : int(b.day, 0, 28, 0),
     minutes: int(b.minutes, 1, 240, 5), points: int(b.points, 1, 30, 1), leicht: !!b.leicht || !!b.kinder, kinder: !!b.kinder, per_person: !!b.per_person, active: b.active !== false,
   };
   // Dienst oder Extra: wie angegeben, sonst wie bisher, bei Neuem nach Punkten

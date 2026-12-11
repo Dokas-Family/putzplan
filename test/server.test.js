@@ -883,3 +883,13 @@ test('Notizen: Claude hängt sie an, nur Admins lesen, niemand löscht oder änd
   assert.match(said(r), /Geht nicht|not authorized/i);
   assert.ok(db.prepare('select id from notizen where id = ?').get(n.id));
 });
+
+test('Einmalige Aufgabe mit Startdatum: erst ab dem Tag dran', () => {
+  const t = { freq: 'einmal', day: 20261215 };
+  assert.equal(L.activeOn(t, new Date(2026, 11, 14, 12)), false);
+  assert.equal(L.dueOn(t, new Date(2026, 11, 14, 12)), false);
+  assert.equal(L.dueOn(t, new Date(2026, 11, 15, 12)), true);
+  assert.equal(L.dueOn(t, new Date(2026, 11, 20, 12)), true);
+  assert.equal(L.abText(t), 'ab 15.12.');
+  assert.equal(L.dueOn({ freq: 'einmal', day: 1 }, new Date(2026, 0, 1, 12)), true);
+});
