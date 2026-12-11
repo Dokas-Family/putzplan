@@ -34,6 +34,7 @@ class Store {
   meldungen = $state.raw([]); // Mogeln melden: Admins sehen alles außer wer gemeldet hat, die Person nur ihre Strafen
   durchsagen = $state.raw([]); // Durchsagen der letzten zwei Wochen mit „gelesen von“
   push = $state.raw({}); // wer Benachrichtigungen hat (nur für Admins)
+  aktion = $state.raw(null); // Sonderaktion: { titel, text, bis, tasks }
   sperren = $state.raw({}); // wer gerade rot ist (Quote unter 60 %): Person → { seit, pct }
   preselect = null; // Person, mit der das Gerät in der alten App angemeldet war
 }
@@ -241,7 +242,7 @@ async function loadState() {
   S.claudeInfos = st.claude_infos || '';
   S.antraege = st.antraege || [];
   S.sperren = st.sperren || {};
-  S.meldungen = st.meldungen || []; S.durchsagen = st.durchsagen || []; S.push = st.push || {};
+  S.meldungen = st.meldungen || []; S.durchsagen = st.durchsagen || []; S.push = st.push || {}; S.aktion = st.aktion || null;
   S.chatReady = !!st.chat?.ready;
   S.chatLast = st.chat?.last || '';
   // Nach einem Update läuft im Handy noch der alte Stand der App: Hinweis zum Neuladen zeigen

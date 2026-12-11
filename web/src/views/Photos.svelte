@@ -24,9 +24,9 @@
   const offen = $derived(base.filter(isOffen)), archiv = $derived(base.filter(e => !isOffen(e)));
   const list = $derived((tab === 'offen' ? offen : archiv).filter(e => !day || L.dKey(new Date(when(e))) === day));
 
-  // Die letzten 14 Tage zum Antippen, mit Anzahl
+  // Die letzten 6 Tage zum Antippen, mit Anzahl (passt ohne Scrollen in eine Zeile, Älteres über den Kalender)
   const today = $derived(G.calc.today), yesterday = $derived(L.dKey(L.noon(G.calc.d, 1)));
-  const tage = $derived(Array.from({ length: 14 }, (_, i) => L.noon(G.calc.d, i)).map(d => ({ k: L.dKey(d), d, n: (tab === 'offen' ? offen : archiv).filter(e => L.dKey(new Date(when(e))) === L.dKey(d)).length })));
+  const tage = $derived(Array.from({ length: 6 }, (_, i) => L.noon(G.calc.d, i)).map(d => ({ k: L.dKey(d), d, n: (tab === 'offen' ? offen : archiv).filter(e => L.dKey(new Date(when(e))) === L.dKey(d)).length })));
   const dayLabel = k => { if (k === today) return 'Heute'; if (k === yesterday) return 'Gestern'; const d = L.fromKey(k); return `${L.DAYS[L.isoDay(d)]}, ${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear() === G.calc.d.getFullYear() ? '' : d.getFullYear()}`; };
   /** Kalender: ein älterer Tag lädt so lange nach, bis er da ist. */
   async function pickDate(ev) {
@@ -67,13 +67,13 @@
 </div>
 
 <div class="days">
-  <button class="dd" class:on={!day} onclick={() => (day = null)}><small>Alle</small><b>∞</b></button>
+  <button class="dd" class:on={!day} onclick={() => (day = null)}><small>Alle</small><b><Icon name="layers" size={16} /></b><i>{(tab === 'offen' ? offen : archiv).length}</i></button>
   {#each tage as t (t.k)}
     <button class="dd" class:on={day === t.k} class:leer={!t.n} onclick={() => { day = day === t.k ? null : t.k; limit = 20; }}>
-      <small>{t.k === today ? 'Heute' : L.DAYS_SHORT[L.isoDay(t.d)]}</small><b>{t.d.getDate()}</b>{#if t.n}<i>{t.n}</i>{/if}
+      <small>{t.k === today ? 'Heute' : L.DAYS_SHORT[L.isoDay(t.d)]}</small><b>{t.d.getDate()}</b><i>{t.n || '–'}</i>
     </button>
   {/each}
-  <label class="dd cal" title="Tag wählen"><Icon name="calendar-days" size={18} /><small>Kalender</small><input type="date" max={today} onchange={pickDate} /></label>
+  <label class="dd cal" class:on={day && !tage.some(t => t.k === day)} title="Älteren Tag wählen"><small>Tag</small><b><Icon name="calendar-days" size={16} /></b><i>wählen</i><input type="date" max={today} onchange={pickDate} /></label>
 </div>
 {#if day && !tage.some(t => t.k === day)}<p class="hint">{dayLabel(day)} · <button class="link" onclick={() => (day = null)}>alle Tage zeigen</button></p>{/if}
 

@@ -126,6 +126,7 @@ on('GET', '/api/state', 'member', ({ me }) => {
     antraege: antraegeFor(me), // Anträge, die Claude für die Admins gestellt hat
     meldungen: meldungenFor(me), // Mogeln melden (anonym)
     durchsagen: durchsagenFor(me),
+    aktion: getMeta('aktion'), // Sonderaktion mit Countdown, z. B. Besuch von Sven
     push: me.role === 'admin' ? pushStand() : undefined, // wer Benachrichtigungen bekommt
     chat: { ready: chatReady(), last: chatLast(me.id) },
     older: !!q.get("select 1 as x from entries where created_at < ? and status = 'done' limit 1", since40()),
@@ -493,7 +494,7 @@ on('POST', '/api/me', 'member', ({ body, me }) => {
 
 // ---------- Vorschläge und Aufgaben-Verwaltung ----------
 /** Was sich an einer Aufgabe geändert hat, lesbar fürs Protokoll. */
-const TASK_TEXT = { title: 'Name', room: 'Bereich', freq: 'Häufigkeit', day: 'Tag', minutes: 'Minuten', points: 'Punkte', leicht: 'auch für Kinder', kinder: 'nur die Kleinen', per_person: 'für jeden', active: 'an', pflicht: 'Dienst' };
+const TASK_TEXT = { title: 'Name', room: 'Bereich', freq: 'Häufigkeit', day: 'Tag', minutes: 'Minuten', points: 'Punkte', leicht: 'auch für Kinder', kinder: 'nur die Kleinen', per_person: 'für jeden', active: 'an', pflicht: 'Dienst', bonus: 'Extra-Gold' };
 const tWert = (k, v) => (k === 'freq' ? L.FREQ[v] || v : ['leicht', 'kinder', 'per_person', 'active', 'pflicht'].includes(k) ? (v ? 'ja' : 'nein') : v ?? '-');
 function taskDiff(old, f) {
   return Object.keys(TASK_TEXT).filter(k => norm(old[k]) !== norm(f[k])).map(k => `${TASK_TEXT[k]} ${tWert(k, old[k])} → ${tWert(k, f[k])}`).join(', ');
@@ -502,6 +503,7 @@ const taskFields = (b, old) => {
   const f = {
     title: str(b.title, 120), room: str(b.room, 40) || 'Extra', freq: L.FREQ[b.freq] ? b.freq : 'daily', day: b.freq === 'tage' ? int(b.day, 1, 127, 9) : b.freq === 'einmal' ? int(b.day, 0, 99991231, 0) : int(b.day, 0, 28, 0),
     minutes: int(b.minutes, 1, 240, 5), points: int(b.points, 1, 30, 1), leicht: !!b.leicht || !!b.kinder, kinder: !!b.kinder, per_person: !!b.per_person, active: b.active !== false,
+    bonus: int(b.bonus, 0, 60, old ? +old.bonus || 0 : 0),
   };
   // Dienst oder Extra: wie angegeben, sonst wie bisher, bei Neuem nach Punkten
   f.pflicht = !f.per_person && (b.pflicht != null ? !!b.pflicht : old ? !!old.pflicht : f.points >= PFLICHT_AB);

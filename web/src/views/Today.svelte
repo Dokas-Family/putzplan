@@ -68,6 +68,13 @@
   const show = v => { view = v; scrollTo(0, 0); };
   const TITLE = { offen: 'Liegt noch', extras: 'Extras für Gold', erledigt: 'Heute erledigt' };
   const SUB = { offen: 'Hat keiner bekommen, jeder darf', extras: 'Wer mehr macht, bekommt mehr vom Goldring', erledigt: 'Deine Dienste und Extras von heute' };
+  // Sonderaktion (Felix, 11.12.2026: Besuch von Sven): Countdown, wie viel vom Haus schon fertig ist
+  const aktion = $derived.by(() => {
+    const a = S.aktion;
+    if (!a?.bis || c.today > a.bis || !a.tasks?.length) return null;
+    const done = a.tasks.filter(id => S.entries.some(e => e.task_id === id && e.status === 'done')).length;
+    return { n: a.tasks.length, done };
+  });
 </script>
 
 {#snippet tile(name)}
@@ -76,6 +83,10 @@
 {/snippet}
 {#snippet go(fn, label = 'Starten', icon = 'camera', kind = '')}
   <button class="go {kind}" onclick={fn} aria-label={label} title={label}><Icon name={icon} size={19} /></button>
+{/snippet}
+{#snippet gold(t)}
+  {@const n = L.goldStufe(t)}
+  {#if n}<span class="gstk" title={['', 'wenig Gold', 'mittel Gold', 'viel Gold'][n]} aria-label={['', 'wenig Gold', 'mittel Gold', 'viel Gold'][n]}>{#each Array(n) as _, i (i)}<Icon name="sparkle" size={12} />{/each}<em>{['', 'wenig', 'mittel', 'viel'][n]}</em></span>{/if}
 {/snippet}
 {#snippet extraGo(fn)}
   {#if locked}<button class="go sec" onclick={lockHint} aria-label="Gesperrt, erst deine Dienste"><Icon name="lock" size={17} /></button>{:else}{@render go(fn)}{/if}
@@ -102,6 +113,12 @@
   {/if}
   {#if !plan && my.bank > 0 && left > 0 && !my.frei}
     <button class="note c-brand" onclick={() => confirm('Vom Konto einlösen? Dann ist dein Ring heute voll.') && redeem()}><Icon name="piggy-bank" size={17} /><span class="grow">Vom Konto einlösen, Ring füllen</span><Icon name="chevron-right" size={16} /></button>
+  {/if}
+  {#if aktion}
+    <div class="aktion">
+      <div class="row" style="padding:0;gap:10px"><span class="tile c-gold"><Icon name="party-popper" /></span><span class="grow"><b>{S.aktion.titel}</b><small>{S.aktion.text}</small></span><span class="num">{aktion.done}/{aktion.n}</span></div>
+      <div class="abar"><i style="width:{Math.round((100 * aktion.done) / Math.max(1, aktion.n))}%"></i></div>
+    </div>
   {/if}
   {#each G.strafenAktiv.filter(x => x.member_id === S.meId) as x (x.id)}<div class="note c-bad"><Icon name="shield-alert" size={17} /><span class="grow">Strafe bis {new Date(x.strafe_bis + 'T12:00').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'numeric' })}: {x.strafe}</span></div>{/each}
   {#if washTomorrow && !washToday}<div class="note c-info"><Icon name="shirt" size={17} /><span>Morgen ist dein Waschtag</span></div>{/if}
@@ -152,6 +169,7 @@
         <div class="row" data-anchor={e.id}>
           {@render tile(roomName(e))}
           <div class="grow"><b>{e.title}</b><small>{roomName(e)}{e.fuer ? ` · für ${mName(e.fuer)}` : e.created_by === 'plan' ? '' : e.note === 'koch' ? ' · wer kocht, räumt auf' : ` · von ${mName(e.created_by)}`}{#if L.dutyDay(e) < c.today}{' · '}<span class="late">seit {L.DAYS[L.isoDay(new Date(e.created_at))]}</span>{/if}</small></div>
+          {#if +taskOf(e.task_id)?.bonus > 0}<span class="chip c-gold" title="Dieser Dienst bringt zusätzlich Gold"><Icon name="sparkles" size={13} />Extra-Gold</span>{/if}
           {#if my.joker && e.status === 'todo' && !G.rot}<button class="icb" onclick={() => jokerSetzen(e, my.joker)} aria-label="Joker einsetzen" title="Joker einsetzen"><Icon name="ticket" size={16} /></button>{/if}
           {@render go(() => start({ entry: e }))}
         </div>
@@ -257,6 +275,7 @@
         <div class="row">
           {@render tile(t.room)}
           <div class="grow"><b>{t.title}</b><small>{t.room} · ~{t.minutes} Min{#if L.overdueInPeriod(t, d)}{' · '}<span class="late">liegt {L.lateLabel(t)}</span>{/if}{G.kid ? (t.leicht ? ' · leicht' : ' · mit Hilfe') : ''}</small></div>
+          {@render gold(t)}
           {#if plan}{@render extraGo(() => start({ task: t }))}{:else}{@render go(() => start({ task: t }))}{/if}
         </div>
       {:else}

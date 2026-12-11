@@ -481,14 +481,25 @@ h1{font-weight:650;letter-spacing:-.02em}h2{font-weight:600}
 .r-w.gruen{stroke:var(--ok)}.r-w.gelb{stroke:#e9c217}.r-w.orange{stroke:#f07c1e}.r-w.rot{stroke:var(--bad)}
 /* Fotos: Offen / Archiv, Tage, Kalender (11.12.2026) */
 .ftabs{display:flex;margin:0 0 10px}.ftabs button{flex:1;display:flex;gap:6px;align-items:center;justify-content:center}.ftabs em{font-style:normal;opacity:.6;font-weight:600}
-.days{display:flex;gap:6px;overflow-x:auto;padding:8px 6px 10px 2px;margin:0 -2px;scrollbar-width:none}
-.days::-webkit-scrollbar{display:none}
-.dd{flex:none;position:relative;width:48px;padding:6px 0 5px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:flex;flex-direction:column;align-items:center;gap:1px;color:var(--ink)}
-.dd small{font-size:10.5px;color:var(--muted);font-weight:600}.dd b{font-size:16px;font-weight:650}
-.dd i{position:absolute;top:-5px;right:-4px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--brand);color:#fff;font:600 10.5px/17px system-ui;font-style:normal}
-.dd.leer{opacity:.45}.dd.on{background:var(--ink);border-color:var(--ink);opacity:1}.dd.on small,.dd.on b{color:var(--card)}
-.dd.cal{width:64px;cursor:pointer;justify-content:center}.dd.cal input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.days{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin:0 0 12px}
+.dd{position:relative;min-width:0;padding:7px 0 6px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--ink);overflow:hidden}
+.dd small{font-size:10.5px;color:var(--muted);font-weight:600;white-space:nowrap}.dd b{font-size:16px;font-weight:650;line-height:20px;height:20px;display:flex;align-items:center}
+.dd i{font-style:normal;font-size:10.5px;font-weight:600;color:var(--brand-t);white-space:nowrap}
+.dd.leer b,.dd.leer i{opacity:.4}.dd.on{background:var(--ink);border-color:var(--ink)}.dd.on small,.dd.on b,.dd.on i{color:var(--card);opacity:1}
+.dd.cal{cursor:pointer}.dd.cal input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 .alist .row{width:100%;text-align:left}
 .alist .th{width:44px;height:44px;border-radius:10px;object-fit:cover;flex:none;background:var(--soft)}
 .aopen{padding:4px 12px 12px;border-bottom:1px solid var(--line)}
 .r-wbg.rot{stroke:color-mix(in srgb,var(--bad) 20%,var(--soft))}.r-wbg.orange{stroke:color-mix(in srgb,#f07c1e 16%,var(--soft))}
+/* Gold-Stärke bei Extras und Sonderaktion (11.12.2026) */
+.gstk{display:inline-flex;align-items:center;gap:1px;flex:none;padding:3px 7px 3px 5px;border-radius:99px;background:color-mix(in srgb,var(--gold) 16%,var(--card));color:var(--gold);font-size:11px;font-weight:650;margin-right:2px}
+.gstk em{font-style:normal;color:var(--gold-t);margin-left:3px}
+.chip.c-gold{background:color-mix(in srgb,var(--gold) 16%,var(--card));color:var(--gold-t);border-color:transparent}
+.aktion{margin:0 0 12px;padding:12px 14px;border-radius:16px;background:linear-gradient(135deg,color-mix(in srgb,var(--gold) 18%,var(--card)),var(--card));border:1px solid color-mix(in srgb,var(--gold) 35%,var(--line))}
+.aktion small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+.aktion .num{font-weight:700;color:var(--gold-t)}
+.abar{height:8px;border-radius:99px;background:color-mix(in srgb,var(--gold) 15%,var(--soft));margin-top:10px;overflow:hidden}
+.abar i{display:block;height:100%;border-radius:99px;background:var(--gold);transition:width .5s}
+
+/* Filter-Leisten brechen um statt abgeschnitten zu werden (11.12.2026) */
+.filter{flex-wrap:wrap;overflow:visible;margin:0;padding:0 0 10px}

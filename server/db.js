@@ -51,6 +51,7 @@ if (!hasCol('members', 'ziel_min')) db.exec('alter table members add column ziel
 // Admin unter Aufsicht (Felix, 11.12.2026): Was der Person selbst nützt, gilt erst, wenn ein anderer Admin zustimmt
 // Böden (Felix, 11.12.2026): Aufgaben, die nur die Kleinen bekommen
 if (!hasCol('tasks', 'kinder')) db.exec('alter table tasks add column kinder integer default 0');
+if (!hasCol('tasks', 'bonus')) db.exec('alter table tasks add column bonus integer default 0'); // Extra-Gold, auch für Dienste (z. B. Besuch von Sven)
 if (!hasCol('members', 'aufsicht')) db.exec('alter table members add column aufsicht integer default 0');
 // Chat mit Claude (je Person ein Verlauf) und Anträge, die Claude für die Admins stellt
 db.exec(`
@@ -106,7 +107,7 @@ db.exec(`
 
 const COLS = {
   members: ['id', 'name', 'emoji', 'role', 'w_weekday', 'w_weekend', 'waschtag', 'active', 'pin_hash', 'sort', 'rain', 'titel', 'away_from', 'away_to', 'pin_help', 'ziel_min', 'aufsicht'],
-  tasks: ['id', 'title', 'room', 'freq', 'day', 'minutes', 'points', 'leicht', 'per_person', 'active', 'proposed_by', 'pflicht', 'kinder'],
+  tasks: ['id', 'title', 'room', 'freq', 'day', 'minutes', 'points', 'leicht', 'per_person', 'active', 'proposed_by', 'pflicht', 'kinder', 'bonus'],
   entries: ['id', 'task_id', 'title', 'member_id', 'period', 'slot', 'status', 'before_photo', 'before_at', 'after_photo', 'after_at', 'points', 'note', 'helpers', 'created_by', 'created_at', 'review', 'review_note', 'before_video', 'after_video', 'ai', 'pending', 'fuer', 'vorher'],
   reactions: ['id', 'entry_id', 'member_id', 'emoji', 'text', 'created_at', 'reply_to'],
   chat: ['id', 'member_id', 'role', 'text', 'photo', 'actions', 'cost', 'created_at', 'photo_weg', 'weg_at'],

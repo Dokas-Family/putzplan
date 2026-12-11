@@ -300,14 +300,18 @@ export const monthPoints = (st, d = new Date()) => { const mk = mKey(d); return 
 // die sieht aber niemand mehr. Belohnungen geben Gold, Strafen und Abmahnungen nehmen Gold.
 /** Gold je Person in einem Zeitraum (match prüft das Datum). Dienste zählen nicht als Gold, sie füllen den weißen Ring. */
 export function goldBy(st, match) {
-  const g = {};
+  const g = {}, bonus = new Map((st.tasks || []).filter(t => +t.bonus > 0).map(t => [t.id, +t.bonus]));
   for (const m of st.members) g[m.id] = 0;
   for (const e of st.entries) {
-    if (!counts(e, st.settings) || NOT_WEEK.has(e.task_id) || isDuty(e) || !match(new Date(e.after_at))) continue;
-    for (const [id, p] of Object.entries(shares(e))) g[id] = (g[id] || 0) + p;
+    if (!counts(e, st.settings) || NOT_WEEK.has(e.task_id) || !match(new Date(e.after_at))) continue;
+    const b = bonus.get(e.task_id) || 0; // Extra-Gold einer Aufgabe gibt es auch, wenn sie ein Dienst ist
+    if (isDuty(e) && !b) continue;
+    for (const [id, p] of Object.entries(shares({ ...e, points: (isDuty(e) ? 0 : +e.points || 0) + b }))) g[id] = (g[id] || 0) + p;
   }
   return g;
 }
+/** Wie viel Gold eine Aufgabe bringt, in drei Stufen (für die Anzeige, Punkte sieht niemand): 1 wenig, 2 mittel, 3 viel. */
+export const goldStufe = t => { const p = (t?.pflicht ? 0 : ptsOf(t)) + (+t?.bonus || 0); return p <= 0 ? 0 : p <= 2 ? 1 : p <= 5 ? 2 : 3; };
 /** Anteil am Gold (0 bis 1) je Person: nur wer mehr als nichts hat, bekommt ein Stück vom Ring. */
 export function goldShares(g) {
   const pos = Object.fromEntries(Object.entries(g).map(([id, v]) => [id, Math.max(0, v)]));

@@ -10,7 +10,7 @@
   // svelte-ignore state_referenced_locally
   const admin = G.admin, isNew = !task;
   // svelte-ignore state_referenced_locally
-  let f = $state({ title: '', room: 'Wohnzimmer', freq: 'daily', day: 1, minutes: 5, leicht: false, kinder: false, per_person: false, active: true, pflicht: true, ...(task || {}), points: task ? ptsOf(task) : 3 });
+  let f = $state({ title: '', room: 'Wohnzimmer', freq: 'daily', day: 1, minutes: 5, leicht: false, kinder: false, per_person: false, active: true, pflicht: true, bonus: 0, ...(task || {}), points: task ? ptsOf(task) : 3 });
   let newRoom = $state(false), roomName = $state(''), roomIcon = $state('house');
   const rooms = $derived(allRooms(S.tasks, S.settings));
 
@@ -86,7 +86,12 @@
     <button class:on={f.pflicht} onclick={() => (f.pflicht = true)}><Icon name="calendar-check" size={16} /> Dienst</button>
     <button class:on={!f.pflicht} onclick={() => (f.pflicht = false)}><Icon name="sparkles" size={16} /> Extra</button>
   </div>
-  <p class="hint" style="margin-top:0">{f.pflicht ? 'Muss gemacht werden. Der Dienstplan gibt es jeden Tag reihum jemandem.' : 'Freiwilliger Kleinkram, bringt Punkte obendrauf.'}</p>
+  <p class="hint" style="margin-top:0">{f.pflicht ? 'Muss gemacht werden. Der Dienstplan gibt es jeden Tag reihum jemandem.' : 'Freiwilliger Kleinkram, bringt Gold.'}</p>
+  <p class="f">Extra-Gold obendrauf</p>
+  <div class="seg" style="margin-bottom:4px">
+    {#each [[0, 'Keins'], [5, 'Etwas'], [10, 'Viel'], [20, 'Sehr viel']] as [v, l] (v)}<button class:on={(+f.bonus || 0) === v} onclick={() => (f.bonus = v)}>{l}</button>{/each}
+  </div>
+  <p class="hint" style="margin-top:0">Für besondere Aufgaben, z. B. vor Besuch. Gibt es auch bei Diensten.</p>
 {/if}
 <label class="chk"><input type="checkbox" bind:checked={f.leicht} />Leicht, können auch Kinder</label>
 <label class="chk"><input type="checkbox" bind:checked={f.kinder} />Nur die Kleinen (z. B. Böden)</label>

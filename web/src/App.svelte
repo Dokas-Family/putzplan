@@ -79,6 +79,19 @@
 
   // Durchsagen kommen bei offenen Apps sofort als Meldung an
 
+  // Neue Version (Felix, 11.12.2026): von selbst neu laden. Nicht mitten in einem offenen Fenster (Kamera, Formular)
+  // oder beim Tippen, dann sobald es zu ist oder die App wieder in den Vordergrund kommt.
+  const busy = () => ui.sheets.length > 0 || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+  $effect(() => {
+    if (!S.update) return;
+    const go = () => { if (!busy()) { remember(); location.reload(); } };
+    if (!ui.sheets.length) setTimeout(go, 400);
+    const vis = () => document.visibilityState === 'visible' && go();
+    document.addEventListener('visibilitychange', vis);
+    const t = setInterval(go, 15000);
+    return () => { document.removeEventListener('visibilitychange', vis); clearInterval(t); };
+  });
+
   // Beim Öffnen fragen, ob Benachrichtigungen an sollen: einmal je Person und App-Start, kurz nachdem die App steht
   let asked;
   $effect(() => {
@@ -110,7 +123,7 @@
       <div class="who"><span class="ava sm">{G.me.emoji}</span><div><b>{G.me.name}</b><small>{ROLES[G.me.role]}</small></div></div>
     </aside>
     <main>
-      {#if S.update}<button class="strip c-info" style="width:100%;text-align:left" onclick={() => location.reload()}><Icon name="refresh-cw" size={16} />Es gibt eine neue Version. Antippen zum Aktualisieren.</button>{/if}
+      {#if S.update}<button class="strip c-info" style="width:100%;text-align:left" onclick={() => location.reload()}><Icon name="refresh-cw" size={16} />Neue Version, lädt gleich neu …</button>{/if}
       {#if !S.online}<div class="strip c-warn"><Icon name="wifi-off" size={16} />Keine Verbindung. Änderungen der anderen kommen gleich nach.</div>{/if}
       <View />
     </main>

@@ -1053,3 +1053,18 @@ test('Durchsage bleibt, bis sie gelesen ist', async () => {
   assert.ok(d.gelesen[LILY]);
   assert.throws(() => db.prepare('delete from durchsagen').run());
 });
+
+test('Extra-Gold einer Aufgabe zählt auch bei Diensten, Gold-Stärke in drei Stufen', () => {
+  const st = { members: [{ id: 'a' }, { id: 'b' }], tasks: [{ id: 'sv', bonus: 10, pflicht: 1 }, { id: 'x', points: 2 }], settings: {}, entries: [
+    { id: '1', task_id: 'sv', member_id: 'a', status: 'done', after_at: new Date().toISOString(), points: 8, created_by: 'plan', helpers: [] },
+    { id: '2', task_id: 'x', member_id: 'b', status: 'done', after_at: new Date().toISOString(), points: 2, helpers: [] },
+  ] };
+  const g = L.goldBy(st, () => true);
+  assert.equal(g.a, 10);
+  assert.equal(g.b, 2);
+  assert.equal(L.goldStufe({ points: 1 }), 1);
+  assert.equal(L.goldStufe({ points: 4 }), 2);
+  assert.equal(L.goldStufe({ points: 8 }), 3);
+  assert.equal(L.goldStufe({ points: 8, pflicht: 1 }), 0);
+  assert.equal(L.goldStufe({ points: 8, pflicht: 1, bonus: 10 }), 3);
+});
