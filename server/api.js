@@ -3,7 +3,7 @@ import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { q, row, out, insert, patch, save, remove, settings, getMeta, setMeta, inviteCode, newCode, savePhoto, delPhoto, delVideo, logicState, since40, lastBackup, tageMap, PFLICHT_AB } from './db.js';
 import { on, match, Fail, now, logCtx, emit, emitDel, emitAll, emitSettings, emitSay, restoreRow, hashPin, checkPin, pinGuard, startSession, endSession, openStream, dropStreams, STREAM, VERSION } from './core.js';
 import { notify, publicKey } from './push.js';
-import { ensurePlan, initPlan, takeBack, freeUp, tell, fixDays, krankNachtrag } from './plan.js';
+import { ensurePlan, initPlan, takeBack, freeUp, tell, fixDays, krankNachtrag, abends, ABENDS_AB } from './plan.js';
 import { soon, reviewNow, reviewerReady, heard, fotoJetzt, fotoKommentar } from './reviewer.js';
 import { antraegeFor, chatLast, chatReady } from './chat.js';
 import { vorschlagen, wennAngenommen, stand } from './abstimmung.js';
@@ -698,6 +698,7 @@ on('POST', '/api/entries/:id/reassign', 'admin', ({ p, body, me }) => {
 /** Admins: den heutigen Dienstplan neu verteilen (z. B. nachdem Aufgaben geändert wurden). Angefangenes bleibt. */
 on('POST', '/api/plan/redo', 'admin', ({ me }) => {
   if (!L.planOn(settings(), new Date())) throw new Fail(400, 'Der Dienstplan ist aus');
+  if (abends()) throw new Fail(400, `Ab ${ABENDS_AB} Uhr wird nicht mehr neu verteilt, damit abends niemand neue Dienste bekommt. Morgen früh verteilt der Plan von selbst.`);
   takeBack();
   const made = ensurePlan(new Date(), { force: true });
   tell(made, 'Dienstplan neu verteilt, deine Dienste heute');

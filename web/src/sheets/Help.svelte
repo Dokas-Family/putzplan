@@ -10,7 +10,7 @@
 <Head title="So funktioniert's" {close} />
 <div class="help">
   {#if plan}
-    <div class="hrow"><span class="tile c-brand"><Icon name="calendar-check" /></span><p><b>Dienste</b>Jeden Morgen verteilt der Putzplan die großen Aufgaben fair auf alle, die da sind. Jeder ist mal dran, auch mit Küche, Bad und Müll. Wer zuletzt viel gemacht hat, bekommt etwas weniger. Deine stehen unter „Heute“ ganz oben.</p></div>
+    <div class="hrow"><span class="tile c-brand"><Icon name="calendar-check" /></span><p><b>Dienste</b>Jeden Morgen verteilt der Putzplan die großen Aufgaben fair auf alle, die da sind. Jeder ist mal dran, auch mit Küche, Bad und Müll. Wer zuletzt viel gemacht hat, bekommt etwas weniger. Deine stehen unter „Heute“ ganz oben. Ab 17 Uhr kommt nichts Neues mehr dazu.</p></div>
     <div class="hrow"><span class="tile c-ok"><Icon name="flame" /></span><p><b>Dein Ring</b>Der Ring zeigt, wie viel Prozent deiner Dienste erledigt sind. Grün ab 90 %, gelb ab 70 %, orange ab 50 %, darunter rot. Ist er voll, ist dein Tag geschafft und deine Serie wächst. Tage ohne Dienste brechen die Serie nicht.</p></div>
     {#if S.settings.extras_sperre}
       <div class="hrow"><span class="tile c-warn"><Icon name="lock" /></span><p><b>Erst Dienste, dann Extras</b>Kleinkram wie Decken richten oder Schuhe hinstellen ist Extra. Das bringt Gold, geht aber erst, wenn deine Dienste erledigt sind.</p></div>

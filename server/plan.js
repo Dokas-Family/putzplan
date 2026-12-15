@@ -13,6 +13,13 @@ import * as L from '../shared/logic.js';
 
 const tie = s => createHash('sha256').update(s).digest().readUInt32BE(0) / 2 ** 32;
 const AB_STUNDE = 4; // vorher wird für den neuen Tag noch nichts verteilt
+/**
+ * Ab 17 Uhr wird nichts mehr neu verteilt (Felix, 15.12.2026, Mias Wunsch: wer abends nach einer späten Abstimmung
+ * plötzlich neue Dienste bekommt, hat keine Chance mehr). Was dann frei wird, bleibt für heute offen für alle.
+ * Die Stunde steht nur für die Tests in der Meta „abends_ab“.
+ */
+export const ABENDS_AB = 17;
+export const abends = (d = new Date()) => d.getHours() >= (getMeta('abends_ab') ?? ABENDS_AB);
 
 /** Ab wann gilt der Dienstplan? Beim ersten Einschalten: heute, wenn noch Vormittag ist, sonst ab morgen. */
 export function initPlan(d = new Date()) {
@@ -223,7 +230,8 @@ export function takeBack(d = new Date(), memberId = null) {
 /**
  * Eine Krankmeldung gilt erst im Nachhinein (Felix, 15.12.2026, Iris war am 14.12. krank und es wurde zu spät
  * abgestimmt): Was an dem Tag liegen blieb, zählt nicht. Die Strafen dafür gehen zurück, und was deswegen nachzuholen
- * ist, fällt weg, auch „Nachholen: …“ von heute. War so ein Dienst heute ohnehin dran, wird er neu verteilt.
+ * ist, fällt weg, auch „Nachholen: …“ von heute. War so ein Dienst heute ohnehin dran, wird er neu verteilt (ab 17 Uhr
+ * nicht mehr, dann bleibt er offen).
  * Angefangenes und Erledigtes bleibt. In der Quote zählt der Tag durch den Krank-Eintrag von selbst nicht mehr.
  */
 export function krankNachtrag(memberId, k, d = new Date()) {
@@ -243,7 +251,7 @@ export function krankNachtrag(memberId, k, d = new Date()) {
     res.nachholen++;
     if (!r.slot) neu = true; // war heute ohnehin dran: jemand muss ihn machen
   }
-  if (neu && L.planOn(settings(), d)) tell(makePlan(d), 'Neuer Dienst für dich');
+  if (neu && L.planOn(settings(), d) && !abends(d)) tell(makePlan(d), 'Neuer Dienst für dich');
   sperrenBald(); // die Woche neu rechnen: ohne den Tag ist die Person vielleicht nicht mehr rot
   return res;
 }
@@ -266,12 +274,13 @@ export function fixDays(d = new Date()) {
 }
 /**
  * Jemand hat heute doch frei (oder ist weg): seine Dienste gehen an die anderen. Ist die Person krank, gehen nur die
- * Hauptdienste an andere (zuerst an wen, der öfter krank war), alles andere fällt heute aus.
+ * Hauptdienste an andere (zuerst an wen, der öfter krank war), alles andere fällt heute aus. Ab 17 Uhr bekommt sie
+ * niemand mehr zugeteilt, sie bleiben für heute offen.
  */
 export function freeUp(memberId, d = new Date()) {
   if (!L.planOn(settings(), d)) return;
   const gone = takeBack(d, memberId), name = row('members', memberId)?.name || 'jemand';
-  if (!gone.length) return;
+  if (!gone.length || abends(d)) return; // abends bleiben die Dienste offen, niemand bekommt sie zugeteilt
   const st = logicState(), k = L.dKey(d);
   if (!L.krankAm(st, memberId, k)) return tell(makePlan(d, st), `Neuer Dienst, ${name} hat frei`);
   const tasks = new Map(st.tasks.map(t => [t.id, t])), ppl = people(st, d), made = [];

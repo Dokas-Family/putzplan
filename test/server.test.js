@@ -27,6 +27,8 @@ before(async () => {
     srv.on('exit', c => { clearTimeout(timer); reject(new Error('Server hat sich beendet: ' + c)); });
   });
   db = new DatabaseSync(join(DATA, 'putzplan.db')); // nur für Vorbereitungen, die es über die App nicht gibt
+  // Die Tests laufen zu jeder Uhrzeit: die 17-Uhr-Sperre fürs Neu-Verteilen ist aus, bis ihr eigener Test sie einschaltet
+  db.prepare("insert into meta (key, value) values ('abends_ab', '24') on conflict (key) do update set value = excluded.value").run();
   // Claude gibt es nur mit Benachrichtigungen: in den Tests hat jede Person eine (unbrauchbare) Anmeldung
   db.exec("create trigger test_push after insert on members begin insert into push_subs (id, member_id, sub, created_at) values ('t-' || new.id, new.id, '{}', '2026-01-01'); end");
   db.exec("insert or ignore into push_subs (id, member_id, sub, created_at) select 't-' || id, id, '{}', '2026-01-01' from members");
@@ -465,6 +467,33 @@ test('Joker und Abgeben: der Dienst kommt beim Neu-Verteilen nicht zur selben Pe
   // aufräumen für die folgenden Tests
   db.prepare("update tasks set active = 0 where id in ('test-joker', 'test-weg')").run();
   for (const id of frei) db.prepare("update entries set status = 'done' where id = ?").run(id);
+  await admin.post('/api/plan/redo');
+});
+
+test('Ab 17 Uhr wird nichts mehr neu verteilt: Neu-Verteilen gesperrt, frei gewordene Dienste bleiben offen', async () => {
+  const abends = h => db.prepare("insert into meta (key, value) values ('abends_ab', ?) on conflict (key) do update set value = excluded.value").run(JSON.stringify(h));
+  await admin.put('/api/tasks/test-abend', { title: 'Testabend Tisch', room: 'Küche', freq: 'daily', minutes: 2, points: 3, pflicht: true, leicht: true });
+  await admin.post('/api/plan/redo');
+  let st = await admin.get('/api/state');
+  const todo = () => st.entries.filter(e => e.created_by === 'plan' && e.status === 'todo');
+  const e0 = todo().find(e => e.task_id === 'test-abend');
+  assert.ok(e0, 'der Testdienst ist verteilt');
+  if (e0.member_id !== LILY) await admin.post(`/api/entries/${e0.id}/reassign`, { member_id: LILY });
+  const wer = LILY; // bekommt gleich frei
+  st = await admin.get('/api/state');
+  abends(0); // ab jetzt ist immer „abends“
+  const r = await admin.post('/api/plan/redo');
+  assert.equal(r.status, 400);
+  assert.match(r.error, /17 Uhr/);
+  const vorher = todo().filter(e => e.member_id !== wer).map(e => `${e.id}:${e.member_id}`).sort();
+  await admin.post('/api/entries/reward', { kind: 'frei', member_id: wer, when: 0 });
+  st = await admin.get('/api/state');
+  assert.equal(todo().filter(e => e.member_id === wer).length, 0, 'wer frei hat, ist die Dienste los');
+  assert.deepEqual(todo().map(e => `${e.id}:${e.member_id}`).sort(), vorher, 'aber niemand hat neue bekommen');
+  // aufräumen für die folgenden Tests
+  abends(24);
+  db.prepare("update tasks set active = 0 where id = 'test-abend'").run();
+  db.prepare("update entries set status = 'rejected' where task_id = 'frei' and member_id = ? and period = ?").run(wer, L.dKey(new Date()));
   await admin.post('/api/plan/redo');
 });
 
