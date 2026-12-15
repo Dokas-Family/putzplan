@@ -59,6 +59,8 @@ const photo = { photo: img(64), thumb: img(16) };
 const entryOf = r => r.changes?.find(c => c.t === 'entries' && !String(c.row?.note || '').startsWith('strafe:'))?.row; // Strafpunkte kommen als eigener Eintrag mit
 const logOf = r => r.changes?.find(c => c.t === 'log')?.row;
 const wait = ms => new Promise(r => setTimeout(r, ms));
+/** Pro Person geht nur eine Krankmeldung am Tag: für den nächsten Versuch gelten die bisherigen als „von früher“. */
+const krankNeu = () => db.exec(`update antraege set created_at = '2000-01-01T00:00:00.000Z' where kind = 'abstimmung' and vorschlag like '{"art":"krank"%'`);
 
 const admin = device(), mia = device(), lily = device();
 const MIA = 'test-mia', LILY = 'test-lily';
@@ -415,7 +417,7 @@ test('Dienstplan ohne Sonderregeln: gemischt, Böden nur für die Kleinen, krank
   assert.ok(L.istHaupt(tasks.get('test-kueche')));
   assert.ok(haupt, 'es gibt einen Hauptdienst');
   if (haupt.member_id !== LILY) await admin.post(`/api/entries/${haupt.id}/reassign`, { member_id: LILY });
-  const k = await lily.post('/api/krank', { days: 1 });
+  const k = await lily.post('/api/krank', { days: 1, grund: 'Bauchweh' });
   assert.equal((await admin.post(`/api/antraege/${k.abstimmung.id}/decide`, { accept: true })).antrag.status, 'angenommen');
   st = await admin.get('/api/state');
   assert.ok(!todo().some(e => e.member_id === LILY), 'Lily hat heute nichts mehr');
@@ -668,13 +670,25 @@ test('Claude mit vollen Rechten: Datenbank lesen und reparieren, Schutz gegen Mo
 
 test('Krank melden: erst nach Zustimmung der Admins, zählt wie frei, Admins auch für andere, wieder gesund ab morgen', async () => {
   let r = await mia.post('/api/krank', { days: 3 });
+  assert.equal(r.status, 400, 'ohne Grund geht keine Krankmeldung raus');
+  assert.match(r.error, /Grund/);
+  assert.equal((await mia.post('/api/krank', { days: 3, grund: ' x ' })).status, 400, 'ein Zeichen ist kein Grund');
+  r = await mia.post('/api/krank', { days: 3, grund: 'Fieber und Halsweh' });
   assert.ok(r.abstimmung && !r.angenommen, 'gilt erst nach der Abstimmung');
+  assert.match(r.abstimmung.reason, /„Fieber und Halsweh“/, 'der Grund steht in der Abstimmung');
+  assert.equal(r.abstimmung.vorschlag.grund, 'Fieber und Halsweh');
   assert.ok(!(await mia.get('/api/state')).entries.some(e => e.task_id === 'frei' && e.note === 'krank' && e.member_id === MIA && e.status === 'done'), 'noch nicht krank');
-  assert.equal((await mia.post('/api/krank', { days: 3 })).status, 409, 'nicht doppelt beantragen');
+  const nochmal = await mia.post('/api/krank', { days: 2, grund: 'Immer noch Fieber' });
+  assert.equal(nochmal.status, 409, 'nur eine Krankmeldung pro Tag');
+  assert.match(nochmal.error, /morgen/);
   assert.equal((await admin.post(`/api/antraege/${r.abstimmung.id}/decide`, { accept: true })).antrag.status, 'angenommen');
   assert.ok(r.days?.length >= 1, 'mindestens heute');
   assert.equal(r.days[0] >= L.dKey(new Date()), true);
-  assert.equal((await mia.post('/api/krank', { days: 1 })).status, 409, 'schon krank');
+  assert.equal((await mia.post('/api/krank', { days: 1, grund: 'Fieber' })).status, 409, 'heute schon gestellt');
+  krankNeu();
+  const schon = await mia.post('/api/krank', { days: 1, grund: 'Fieber' });
+  assert.equal(schon.status, 409, 'schon krank');
+  assert.match(schon.error, /schon frei oder krank/);
   assert.equal((await mia.post('/api/krank', { member_id: LILY })).status, 403, 'andere nur als Admin');
   let st = await mia.get('/api/state');
   const ix = L.buildIndex(st);
@@ -683,8 +697,9 @@ test('Krank melden: erst nach Zustimmung der Admins, zählt wie frei, Admins auc
   const later = r.days.filter(k => k > L.dKey(new Date())).length;
   if (later) assert.equal((await mia.post('/api/gesund')).count, later);
   st = await admin.get('/api/state');
-  assert.ok(st.log.some(l => /krank gemeldet/.test(l.text) && l.can_undo));
-  assert.ok((await admin.post('/api/krank', { member_id: LILY })).days.length === 1 || true);
+  assert.ok(st.log.some(l => /krank gemeldet: .*„Fieber und Halsweh“/.test(l.text) && l.can_undo), 'Protokoll mit Grund');
+  krankNeu();
+  assert.ok((await admin.post('/api/krank', { member_id: LILY, grund: 'Husten' })).days.length === 1 || true);
 });
 
 test('Chat: Galerie nur für Admins, entfernte Fotos lassen sich zurückholen', async () => {
@@ -805,7 +820,8 @@ test('Abstimmung: Regeln, Pensum, frei und krank gelten erst, wenn alle Admins z
   // Krank (Kind): beide Admins müssen zustimmen
   const tomorrow = L.dKey(L.noon(new Date(), -1));
   db.prepare("update entries set status = 'rejected' where task_id = 'frei' and member_id = ?").run(LILY);
-  r = await lily.post('/api/krank', { days: 1 });
+  krankNeu();
+  r = await lily.post('/api/krank', { days: 1, grund: 'Bauchweh' });
   assert.equal((await vote(admin, r, true)).antrag.status, 'offen');
   assert.equal((await vote(admin, r, true)).antrag.status, 'offen', 'nochmal abstimmen zählt nicht doppelt');
   assert.equal((await vote(mia, r, true)).antrag.status, 'angenommen');
@@ -1095,4 +1111,53 @@ test('Claudes Arbeitsschritte: lesbar, ohne Notizen zu verraten', async () => {
   assert.match(antwort.text, /Wertet aus/);
   assert.doesNotMatch(antwort.text, /Notiz/);
   assert.deepEqual((await mia.get('/api/chat')).steps, []);
+});
+
+test('Doch zustimmen: wer mit Nein abgelehnt hat, kann es zurücknehmen; die Krankmeldung gilt dann auch rückwirkend', async () => {
+  const vote = (dev, a, accept) => dev.post(`/api/antraege/${a.abstimmung?.id || a.id}/decide`, { accept });
+  const heute = new Date(), gestern = L.noon(heute, 1), kG = L.dKey(gestern);
+  db.prepare('update members set aufsicht = 0').run();
+  db.prepare("update entries set status = 'rejected' where task_id = 'frei' and member_id = ?").run(LILY);
+  // Gestern blieb ein Dienst von Lily liegen: Strafe, heute nachholen, und einer steht noch auf der Nachhol-Liste
+  const neu = db.prepare("insert into entries (id, task_id, title, member_id, period, slot, status, points, note, helpers, created_by, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)");
+  neu.run('doch-verpasst', 'test-kueche', 'Testküche wischen', LILY, kG, '', 'missed', 3, null, 'plan', gestern.toISOString());
+  neu.run('doch-strafe', 'warn', 'Verpasst: Testküche wischen', LILY, L.dKey(heute), 'doch-strafe', 'done', -3, 'strafe:doch-verpasst', 'claude', heute.toISOString());
+  neu.run('doch-nachholen', 'test-kueche', 'Nachholen: Testküche wischen', LILY, L.dKey(heute), 'nachholen-' + LILY, 'todo', 3, 'nachholen:' + kG, 'plan', heute.toISOString());
+  const liste = () => JSON.parse(db.prepare("select value from meta where key = 'nachholen'").get()?.value || '[]');
+  db.prepare("insert or replace into meta (key, value) values ('nachholen', ?)").run(JSON.stringify([...liste(), { member_id: LILY, task_id: 'test-boden', title: 'Testboden', seit: kG }]));
+  // Lily meldet sich krank, Mia lehnt ab (Admin hat noch gar nicht abgestimmt)
+  krankNeu();
+  let r = await lily.post('/api/krank', { days: 1, grund: 'Magen-Darm' });
+  assert.ok(r.abstimmung && !r.angenommen);
+  const id = r.abstimmung.id;
+  assert.equal((await vote(mia, r, false)).antrag.status, 'abgelehnt');
+  assert.equal((await lily.post('/api/krank', { days: 1, grund: 'Magen-Darm, wirklich' })).status, 409, 'nach der Ablehnung geht heute keine zweite');
+  // So, als wäre die Krankmeldung von gestern und erst heute entschieden worden
+  db.prepare("update antraege set vorschlag = json_set(vorschlag, '$.tage', json_array(?)) where id = ?").run(kG, id);
+  assert.equal((await vote(mia, { id }, false)).status, 409, 'entschieden bleibt entschieden');
+  assert.equal((await vote(admin, { id }, true)).status, 403, 'umstimmen kann nur, wer selbst dagegen war');
+  assert.equal((await lily.post(`/api/antraege/${id}/decide`, { accept: true })).status, 403, 'Kinder stimmen nicht ab');
+  // Mia stimmt doch zu: wieder offen, weil die Stimme des anderen Admins noch fehlt
+  r = await vote(mia, { id }, true);
+  assert.equal(r.antrag.status, 'offen');
+  assert.equal(r.antrag.stimmen[MIA], true);
+  assert.ok(!db.prepare("select id from entries where task_id = 'frei' and member_id = ? and period = ? and status = 'done'").get(LILY, kG), 'noch nicht krank');
+  // Der andere Admin stimmt zu: gilt, auch für gestern
+  assert.equal((await vote(admin, { id }, true)).antrag.status, 'angenommen');
+  assert.ok(db.prepare("select id from entries where task_id = 'frei' and note = 'krank' and member_id = ? and period = ? and status = 'done'").get(LILY, kG), 'gestern zählt als krank');
+  assert.equal(db.prepare("select status from entries where id = 'doch-strafe'").get().status, 'rejected', 'die Strafe ist zurückgenommen');
+  assert.ok(!db.prepare("select id from entries where id = 'doch-nachholen'").get(), 'nichts mehr nachzuholen');
+  assert.ok(!liste().some(x => x.member_id === LILY && x.seit === kG), 'auch nicht auf der Liste');
+  assert.equal(db.prepare("select status from entries where id = 'doch-verpasst'").get().status, 'missed', 'der verpasste Dienst bleibt stehen, zählt aber nicht');
+  const st = await admin.get('/api/state');
+  assert.equal(L.quoteTag(st, LILY, kG).soll, 0, 'der Tag zählt nicht in der Quote');
+  assert.ok(st.log.some(l => /stimmt jetzt doch zu/.test(l.text)), 'das Umstimmen steht im Protokoll');
+  assert.ok(st.log.some(l => /Rückwirkend für .*1 Strafe zurückgenommen, 2× Nachholen gestrichen/.test(l.text)), 'und was rückwirkend passiert ist');
+  db.prepare("delete from entries where id like 'doch-%'").run();
+});
+
+test('Eigene Zusätze: ohne Zusatz ändert sich nichts, ein Wort mit Schrägstrich ist eine normale Nachricht', async () => {
+  const r = await mia.post('/api/chat', { text: '/start' });
+  assert.ok(r.id && !r.seite, 'eine ganz normale Nachricht an Claude');
+  assert.ok((await mia.get('/api/chat')).messages.some(m => m.role === 'user' && m.text === '/start'));
 });

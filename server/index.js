@@ -1,9 +1,10 @@
 // Familien-Putzplan V2: ein Dienst für App-Dateien, Anfragen, Fotos und den Live-Kanal.
 import { createServer } from 'node:http';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, statSync, readdirSync } from 'node:fs';
 import { join, extname, normalize } from 'node:path';
-import { match, sessionOf, collect, emit, Fail, STREAM, VERSION, logError } from './core.js';
-import { row, out, patch, photoFile, videoFile, saveVideo, delVideo, inviteCode, VIDEO, VIDEO_MAX } from './db.js';
+import { pathToFileURL } from 'node:url';
+import { match, vorabFragen, sessionOf, collect, emit, Fail, STREAM, VERSION, logError } from './core.js';
+import { DATA, row, out, patch, photoFile, videoFile, saveVideo, delVideo, inviteCode, VIDEO, VIDEO_MAX } from './db.js';
 import { seedIfEmpty } from './seed.js';
 import { startJobs } from './push.js';
 import { initPlan, ensurePlan, fixDays, seedRegeln } from './plan.js';
@@ -11,6 +12,7 @@ import { involved, videoPflicht, VIDEO_SEK, VIDEO_NOTFALL } from '../shared/logi
 import { dauer } from './reviewer.js';
 import { settings } from './db.js';
 import './api.js';
+import { einmalig } from './einmal.js';
 import { videoDa, meldungVon, verteilen } from './meldungen.js';
 import { execFile } from 'node:child_process';
 import { q } from './db.js';
@@ -53,7 +55,8 @@ async function api(req, res, path, url) {
   if ((r.level === 'member' || r.level === 'admin') && !me?.active) throw new Fail(401, 'Nicht angemeldet');
   if (r.level === 'admin' && me.role !== 'admin') throw new Fail(403, 'Das dürfen nur Admins');
   const body = req.method === 'GET' ? {} : await readJson(req);
-  const { result, changes } = collect(() => r.fn({ req, res, p: r.p, body, sess, me, url }));
+  const ctx = { req, res, p: r.p, body, sess, me, url };
+  const { result, changes } = collect(() => vorabFragen(ctx) ?? r.fn(ctx));
   if (result === STREAM) return;
   json(res, 200, { ok: true, ...(result || {}), changes });
 }
@@ -168,6 +171,15 @@ function file(req, res, path) {
   createReadStream(f).pipe(res);
 }
 
+/** Eigene Zusätze: *.mjs-Dateien im Datenordner unter ext/ gehören nicht zur App. Gibt es welche, werden sie beim Start geladen. */
+async function zusaetze() {
+  const dir = join(DATA, 'ext');
+  if (!existsSync(dir)) return;
+  for (const f of readdirSync(dir).filter(f => f.endsWith('.mjs')).sort()) {
+    try { await (await import(pathToFileURL(join(dir, f)).href)).default?.({ dir, root: join(import.meta.dirname, '..') }); } catch (e) { logError('Zusatz ' + f, e); }
+  }
+}
+
 createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x'), path = decodeURIComponent(url.pathname);
@@ -193,6 +205,8 @@ createServer(async (req, res) => {
   fixDays();
   ensurePlan();
   startJobs();
+  einmalig(); // einmalige Aufträge von Felix (server/einmal.js)
+  zusaetze();
   console.log(`Putzplan läuft auf Port ${PORT}`);
   if (fresh) console.log(`Neue Installation. Einladungslink: <Adresse der App>/#join=${inviteCode()}`);
 });

@@ -30,6 +30,13 @@ const sha = s => createHash('sha256').update(s).digest('hex');
 const routes = [];
 /** level: 'open' (jeder), 'device' (Gerät ist dem Haushalt beigetreten), 'member' (angemeldet), 'admin' */
 export const on = (method, path, level, fn) => routes.push({ method, level, fn, re: new RegExp('^' + path.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$') });
+/**
+ * Eigene Zusätze (siehe index.js) dürfen eine Anfrage vorab selbst beantworten: Gibt einer etwas zurück, ist das die
+ * Antwort, sonst läuft alles wie immer.
+ */
+const VORAB = [];
+export const vorab = fn => VORAB.push(fn);
+export const vorabFragen = ctx => { for (const fn of VORAB) { const r = fn(ctx); if (r !== undefined) return r; } };
 export const match = (method, path) => { for (const r of routes) { if (r.method !== method) continue; const m = r.re.exec(path); if (m) return { ...r, p: m.groups || {} }; } return null; };
 
 // ---------- Sitzungen ----------
@@ -91,7 +98,7 @@ function send(change, adminOnly, to = null) {
   for (const c of clients) if (to ? c.member === to || c.admin : !adminOnly || c.admin) c.res.write(line);
 }
 /** Geänderte Zeile an alle offenen Geräte schicken. */
-export const emit = (table, r, { adminOnly = false } = {}) => send({ t: table, row: out(table, r) }, adminOnly);
+export const emit = (table, r, { adminOnly = false } = {}) => { if (r) send({ t: table, row: out(table, r) }, adminOnly); }; // ohne Zeile gibt es nichts zu schicken
 /** Nur an eine Person (alle ihre Geräte) und die Admins, z. B. Chat-Nachrichten und Anträge. */
 export const emitTo = (memberId, table, r) => send({ t: table, row: out(table, r) }, false, memberId);
 export const emitRaw = (memberId, change) => send(change, false, memberId);

@@ -11,6 +11,7 @@
   import PushAsk from '../sheets/PushAsk.svelte';
   import { chatFrei, pushAsk } from '../lib/push.js';
   import ChatPhoto from '../sheets/ChatPhoto.svelte';
+  import Seite from '../sheets/Seite.svelte';
   import { md } from '../lib/md.js';
 
   let mode = $state('mein'); // Admins: 'mein' | 'alle'
@@ -60,10 +61,12 @@
     if ((!t && !shot) || sending || busy) return;
     sending = true;
     try {
-      await post('/chat', { text: t, ...(shot ? { photo: shot.photo, thumb: shot.thumb, galerie: !!shot.galerie } : {}) });
+      const r = await post('/chat', { text: t, ...(shot ? { photo: shot.photo, thumb: shot.thumb, galerie: !!shot.galerie } : {}) });
       text = ''; shot = null;
       grow();
-      await bottom();
+      // der Server kann statt einer Antwort eine eigene Seite öffnen (Zusätze, siehe Seite.svelte)
+      if (typeof r.seite === 'string' && r.seite.startsWith('/api/')) open(Seite, { src: r.seite }, true);
+      else await bottom();
     } catch (e) { toast(e.message, 5000); if (e.status === 429) limit = true; }
     sending = false;
   }

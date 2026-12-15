@@ -3,7 +3,7 @@
   import * as L from '../../../shared/logic.js';
   import Icon from '../parts/Icon.svelte';
   import Rings from '../parts/Rings.svelte';
-  import { S, G, mem, mName, taskOf } from '../lib/store.svelte.js';
+  import { S, G, mem, mName, taskOf, krankWartet } from '../lib/store.svelte.js';
   import { start, finish, redo, cancel, join, dropEntry, redeem, decideHelper, fotoAufgabe, fotoWeiter, jokerSetzen } from '../lib/act.js';
   import { open, toast } from '../lib/ui.svelte.js';
   import { roomOf } from '../lib/rooms.js';
@@ -110,6 +110,9 @@
     </div>
   </section>
 
+  {#if !my.krank && krankWartet(me.id)}
+    <button class="note c-warn" onclick={() => open(Krank)}><Icon name="clock" size={17} /><span class="grow">Krankmeldung abgeschickt, wird noch geprüft. Du bist noch nicht krankgeschrieben, bis dahin bleiben deine Dienste.</span><Icon name="chevron-right" size={16} /></button>
+  {/if}
   {#if G.rot}
     <button class="note c-bad" onclick={() => open(Woche)}><Icon name="lock" size={17} /><span class="grow">Deine Woche ist rot ({S.sperren[me.id]?.pct ?? my.q7?.pct} %). Keine Extras, kein Joker, kein freier Tag, bis du wieder bei {L.QUOTE.frei} % bist.</span><Icon name="chevron-right" size={16} /></button>
   {/if}
@@ -229,7 +232,7 @@
 
   <div class="foot-links">
     <button class="link" onclick={() => open(Help)}><Icon name="circle-help" size={15} />So funktioniert's</button>
-    <button class="link" onclick={() => open(Krank)}><Icon name="thermometer" size={15} />{my.krank ? 'Krankmeldung' : 'Krank melden'}</button>
+    <button class="link" onclick={() => open(Krank)}><Icon name="thermometer" size={15} />{my.krank ? 'Krankmeldung' : krankWartet(me.id) ? 'Krankmeldung wird geprüft' : 'Krank melden'}</button>
   </div>
 {:else}
   <div class="top">

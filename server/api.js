@@ -3,7 +3,7 @@ import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { q, row, out, insert, patch, save, remove, settings, getMeta, setMeta, inviteCode, newCode, savePhoto, delPhoto, delVideo, logicState, since40, lastBackup, tageMap, PFLICHT_AB } from './db.js';
 import { on, match, Fail, now, logCtx, emit, emitDel, emitAll, emitSettings, emitSay, restoreRow, hashPin, checkPin, pinGuard, startSession, endSession, openStream, dropStreams, STREAM, VERSION } from './core.js';
 import { notify, publicKey } from './push.js';
-import { ensurePlan, initPlan, takeBack, freeUp, tell, fixDays } from './plan.js';
+import { ensurePlan, initPlan, takeBack, freeUp, tell, fixDays, krankNachtrag } from './plan.js';
 import { soon, reviewNow, reviewerReady, heard, fotoJetzt, fotoKommentar } from './reviewer.js';
 import { antraegeFor, chatLast, chatReady } from './chat.js';
 import { vorschlagen, wennAngenommen, stand } from './abstimmung.js';
@@ -612,12 +612,18 @@ wennAngenommen('frei', ({ member_id, day, title }, wer) => {
  * (Vermerk „krank“): Die Dienste gehen an die anderen, die Serie bleibt stehen. Seit 11.12.2026 gilt es erst, wenn
  * alle Admins zugestimmt haben (Abstimmung). Im Protokoll lässt es sich zurücknehmen. „Wieder gesund“ nimmt die
  * Tage ab morgen zurück.
+ * Seit 15.12.2026 (Felix): Der Grund ist Pflicht, damit die Admins nicht erst nachfragen müssen, und pro Person gibt
+ * es nur eine Krankmeldung am Tag (die nächste geht am nächsten Tag). Stimmen alle erst später zu, gilt sie auch für
+ * die Tage, die dann schon vorbei sind: Strafen zurück, nichts nachzuholen (krankNachtrag in server/plan.js).
  */
 const spanText = ds => (ds.length === 1 ? dayText(ds[0]) : `${dayText(ds[0])} bis ${dayText(ds.at(-1))}`);
 on('POST', '/api/krank', 'member', ({ body, me }) => {
   const other = body.member_id && body.member_id !== me.id;
   if (other && me.role !== 'admin') throw new Fail(403, 'Krank melden kannst du nur dich selbst');
-  const m = out('members', member(other ? body.member_id : me.id)), days = int(body.days, 1, L.KRANK_TAGE, 1);
+  const m = out('members', member(other ? body.member_id : me.id)), days = int(body.days, 1, L.KRANK_TAGE, 1), grund = str(body.grund, 160);
+  if (grund.length < 3) throw new Fail(400, 'Bitte schreib dazu, was los ist (zum Beispiel „Fieber“ oder „Magen-Darm“). Ohne Grund geht keine Krankmeldung raus.');
+  const seit = new Date(new Date().setHours(0, 0, 0, 0)).toISOString();
+  if (q.all("select vorschlag from antraege where kind = 'abstimmung' and member_id = ? and created_at >= ?", m.id, seit).some(a => /^\{"art":"krank"/.test(a.vorschlag || ''))) throw new Fail(409, `${other ? `Für ${m.name} wurde` : 'Du hast'} heute schon eine Krankmeldung gestellt. Die nächste geht erst morgen.`);
   const today = L.noon(), keys = [];
   for (let i = 0; i < days; i++) {
     const k = L.dKey(L.noon(today, -i));
@@ -625,11 +631,11 @@ on('POST', '/api/krank', 'member', ({ body, me }) => {
   }
   if (!keys.length) throw new Fail(409, 'Für diese Tage ist schon frei oder krank eingetragen');
   const span = spanText(keys.map(L.fromKey));
-  const r = vorschlagen(me, { art: 'krank', member_id: m.id, text: `${m.name} ist krank: ${span}`, daten: { member_id: m.id, tage: keys } });
+  const r = vorschlagen(me, { art: 'krank', member_id: m.id, text: `${m.name} ist krank: ${span} („${grund}“)`, daten: { member_id: m.id, tage: keys, grund } });
   return { ...r, days: keys };
 });
-/** Krankmeldung, nachdem alle Admins zugestimmt haben. */
-wennAngenommen('krank', ({ member_id, tage }, wer) => {
+/** Krankmeldung, nachdem alle Admins zugestimmt haben. Für Tage, die schon vorbei sind, gilt sie rückwirkend. */
+wennAngenommen('krank', ({ member_id, tage, grund }, wer) => {
   const m = out('members', member(member_id)), today = L.noon(), st = { settings: settings(), tage: tageMap() }, made = [], undo = [];
   for (const k of tage) {
     const d = L.fromKey(k);
@@ -641,10 +647,12 @@ wennAngenommen('krank', ({ member_id, tage }, wer) => {
     undo.push({ t: 'entries', id, patch: { status: 'rejected' } });
   }
   if (!made.length) return;
-  const span = spanText(made);
-  addLog(wer, `${wer.id === m.id ? 'hat sich' : `hat ${m.name}`} krank gemeldet: ${span} (alle Admins dafür)`, undo);
-  notify(m.id, 'Gute Besserung 🤒', `Krankmeldung gilt: ${span}. Küche, Bad, Wohnzimmer und Katzen übernehmen die anderen, der Rest fällt aus.`);
-  if (made.some(d => L.dKey(d) === L.dKey(today))) freeUp(m.id); // heute krank: die Dienste gehen an die anderen
+  const span = spanText(made), k0 = L.dKey(today), alt = made.filter(d => L.dKey(d) < k0), nach = { strafen: 0, nachholen: 0 };
+  for (const d of alt) { const r = krankNachtrag(m.id, L.dKey(d)); nach.strafen += r.strafen; nach.nachholen += r.nachholen; }
+  const rueck = alt.length ? `Rückwirkend für ${spanText(alt)}: ${nach.strafen ? `${nach.strafen} ${nach.strafen === 1 ? 'Strafe' : 'Strafen'} zurückgenommen` : 'keine Strafen'}, ${nach.nachholen ? `${nach.nachholen}× Nachholen gestrichen` : 'nichts nachzuholen'}` : '';
+  addLog(wer, `${wer.id === m.id ? 'hat sich' : `hat ${m.name}`} krank gemeldet: ${span}${grund ? ` („${grund}“)` : ''} (alle Admins dafür)${rueck ? `. ${rueck}` : ''}`, undo);
+  notify(m.id, 'Gute Besserung 🤒', alt.length === made.length ? `Krankmeldung gilt nachträglich: ${span}. Die Strafen dafür sind zurück, nachholen musst du nichts.` : `Krankmeldung gilt: ${span}. Küche, Bad, Wohnzimmer und Katzen übernehmen die anderen, der Rest fällt aus.`);
+  if (made.some(d => L.dKey(d) === k0)) freeUp(m.id); // heute krank: die Dienste gehen an die anderen
 });
 on('POST', '/api/gesund', 'member', ({ body, me }) => {
   const other = body.member_id && body.member_id !== me.id;

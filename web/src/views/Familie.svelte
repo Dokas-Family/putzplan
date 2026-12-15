@@ -31,6 +31,8 @@
       const v = G.openAntraege.filter(a => a.kind === 'abstimmung').length, w = G.openAntraege.filter(a => a.kind === 'meldung').length, n = G.openAntraege.length - v - w;
       return { icon: w ? 'shield-alert' : v ? 'vote' : 'send', c: w ? 'bad' : 'brand', title: v && !n && !w ? 'Abstimmung' : 'Anträge', sub: `${[v && `${v} ${v === 1 ? 'Abstimmung' : 'Abstimmungen'}`, n && `${n} ${n === 1 ? 'Antrag' : 'Anträge'}`, w && `${w} ${w === 1 ? 'Meldung' : 'Meldungen'}`].filter(Boolean).join(', ')} · ${[...new Set(G.openAntraege.map(a => mName(a.member_id)))].join(', ')}`, go: () => open(Antraege) };
     })(),
+    // zwei Tage lang: eine Abstimmung, die am eigenen Nein gescheitert ist, lässt sich dort doch noch annehmen
+    !G.openAntraege.length && S.antraege.some(a => a.kind === 'abstimmung' && a.status === 'abgelehnt' && a.stimmen?.[S.meId] === false && Date.now() - new Date(a.decided_at || a.created_at) < 48 * 3600e3) && { icon: 'rotate-ccw', c: 'info', title: 'Abstimmung abgelehnt', sub: 'Du warst dagegen. Antippen, falls du doch zustimmen möchtest', go: () => open(Antraege) },
     G.queue.length && { icon: 'eye', c: 'brand', title: 'Fotos prüfen', sub: `${G.queue.length} Vorher/Nachher-${G.queue.length === 1 ? 'Paar' : 'Paare'} noch nicht geprüft`, go: () => open(Review) },
     G.proposals.length && { icon: 'lightbulb', c: 'warn', title: 'Vorschläge', sub: `${G.proposals.length} neue Aufgaben-Ideen`, go: () => open(Proposals) },
     G.late.length && { icon: 'hourglass', c: 'warn', title: 'Liegengeblieben', sub: `${G.late.length} ${G.late.length === 1 ? 'Aufgabe wartet' : 'Aufgaben warten'} schon länger`, go: () => open(Late) },

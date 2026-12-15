@@ -91,6 +91,7 @@ function beschreiben(art, d) {
   } else if (art === 'krank' || art === 'frei') {
     const name = nameOf(d.member_id), tage = art === 'krank' ? d.tage : [d.day];
     was.push(`${name} ist ${art === 'krank' ? 'krank' : 'frei'}: ${tage.map(tagText).join(', ')}${d.title && art === 'frei' ? ` („${d.title}“)` : ''}.`);
+    if (art === 'krank' && d.grund) was.push(`Grund: ${d.grund}`);
     was.push(art === 'krank' ? 'An diesen Tagen fallen die Dienste aus. Nur Küche, Bad, Wohn- und Esszimmer und Katzen übernehmen andere, zuerst wer öfter krank war.' : 'Die Dienste an dem Tag gehen an die anderen.');
     was.push('Die Tage zählen nicht in der Quote, die Serie bleibt.');
     const heute = L.dKey(new Date());
@@ -168,6 +169,39 @@ export function abstimmen(me, id, ja, note = '') {
   patch('antraege', a.id, { stimmen: JSON.stringify(st), note: String(note || '').trim().slice(0, 200) || a.note });
   log(me, `stimmt ${ja ? 'zu' : 'dagegen'}: ${a.reason}`);
   return auswerten(a.id, me);
+}
+
+/**
+ * Doch zustimmen (Felix, 15.12.2026): Wer eine Abstimmung mit seinem Nein abgelehnt hat, kann das bis zu 14 Tage lang
+ * zurücknehmen. War es das einzige Nein, wird neu gezählt: Sind alle dafür, gilt es ab jetzt (eine Krankmeldung auch
+ * für vergangene Tage), fehlt noch jemand, ist die Abstimmung wieder offen. Aus einem Ja wird so nie ein Nein.
+ */
+const UMSTIMMEN_TAGE = 14;
+export function umstimmen(me, id) {
+  const a = row('antraege', String(id ?? '').slice(0, 64));
+  if (!a || a.kind !== 'abstimmung') throw new Fail(404, 'Diese Abstimmung gibt es nicht');
+  if (a.status !== 'abgelehnt') throw new Fail(409, 'Darüber ist schon entschieden');
+  const st = parse(a.stimmen, {}), ids = waehler(a);
+  if (!ids.includes(me.id) || st[me.id] !== false) throw new Fail(403, 'Umstimmen kann nur, wer selbst dagegen gestimmt hat');
+  if (Date.now() - new Date(a.decided_at || a.created_at) > UMSTIMMEN_TAGE * 864e5) throw new Fail(409, `Das ist länger als ${UMSTIMMEN_TAGE} Tage her. Bitte neu beantragen.`);
+  st[me.id] = true;
+  if (ids.some(i => st[i] === false)) { // jemand anderes ist weiter dagegen: nur die eigene Stimme ändert sich
+    patch('antraege', a.id, { stimmen: JSON.stringify(st) });
+    log(me, `stimmt jetzt doch zu (bleibt abgelehnt, ${names(ids.filter(i => st[i] === false))} dagegen): ${a.reason}`);
+    const r = out('antraege', row('antraege', a.id));
+    emitA(r);
+    return r;
+  }
+  patch('antraege', a.id, { stimmen: JSON.stringify(st), status: 'offen', decided_by: null, decided_at: null });
+  log(me, `stimmt jetzt doch zu: ${a.reason}`);
+  let r;
+  try { r = auswerten(a.id, me); } catch (e) { // ließ sich nicht ausführen: alles wie vorher
+    patch('antraege', a.id, { stimmen: a.stimmen, status: a.status, decided_by: a.decided_by, decided_at: a.decided_at });
+    emitA(row('antraege', a.id));
+    throw e;
+  }
+  if (r.status === 'offen') notify(stand(r).fehlt, 'Abstimmung wieder offen', `${me.name} stimmt jetzt doch zu: ${a.reason}. Deine Stimme fehlt noch.`);
+  return r;
 }
 
 /** Nachzählen: fertig, wenn einer dagegen ist oder alle aktiven Admins zugestimmt haben (Freigabe: einer). */

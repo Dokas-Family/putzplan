@@ -1,7 +1,7 @@
 <script>
   import Icon from '../parts/Icon.svelte';
   import Rings from '../parts/Rings.svelte';
-  import { S, G, switchPerson, leave } from '../lib/store.svelte.js';
+  import { S, G, switchPerson, leave, krankWartet } from '../lib/store.svelte.js';
   import { open, toast, tryDo } from '../lib/ui.svelte.js';
   import { enablePush, pushOn, isIOS, isStandalone } from '../lib/push.js';
   import { ROLES } from '../../../shared/logic.js';
@@ -47,7 +47,11 @@
   </section>
 
   <section class="card list">
-    {@render item('thermometer', my.krank ? 'Du bist krank gemeldet' : 'Krank melden', my.krank ? 'Gute Besserung! Antippen für „wieder gesund“' : 'Deine Dienste gehen an die anderen, die Serie bleibt', () => open(Krank))}
+    {#if !my.krank && krankWartet(me.id)}
+      {@render item('clock', 'Krankmeldung wird geprüft', 'Abgeschickt. Noch nicht krankgeschrieben, bis alle Admins zugestimmt haben', () => open(Krank))}
+    {:else}
+      {@render item('thermometer', my.krank ? 'Du bist krank gemeldet' : 'Krank melden', my.krank ? 'Gute Besserung! Antippen für „wieder gesund“' : 'Deine Dienste gehen an die anderen, die Serie bleibt', () => open(Krank))}
+    {/if}
     {@render item('circle-help', 'So funktioniert der Putzplan', 'Ringe, Gold, Joker, Serie', () => open(Help))}
     {@render item('history', 'Mein Verlauf', 'Alles Erledigte, Gold und Strafen', () => open(Points))}
     {@render item('smile', 'Mein Emoji & Emoji-Regen', `${me.emoji} · ${me.rain || 'Standard-Regen'}`, () => open(EmojiEdit))}

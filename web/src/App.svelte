@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import { fly, fade } from 'svelte/transition';
   import Icon from './parts/Icon.svelte';
-  import { S, G, mName } from './lib/store.svelte.js';
+  import { S, G, mName, boot } from './lib/store.svelte.js';
   import { ui, toast, open } from './lib/ui.svelte.js';
   import { pushAsk } from './lib/push.js';
   import PushAsk from './sheets/PushAsk.svelte';
@@ -123,7 +123,16 @@
 </script>
 
 {#if S.phase === 'boot'}
-  <p class="empty" style="margin-top:40vh">Lädt …</p>
+  <!-- Klappt der Start nicht, steht hier warum. Die App versucht es von selbst weiter (store: boot) -->
+  <div class="empty" style="margin-top:38vh;padding:18px 24px">
+    {#if S.bootMsg}
+      <p><Icon name="wifi-off" size={16} /> {S.bootMsg}</p>
+      <p class="sub" style="margin-top:4px">Die App versucht es von selbst weiter.</p>
+      <button class="btn sec" style="margin-top:14px" onclick={() => boot()}><Icon name="refresh-cw" size={16} />Jetzt nochmal versuchen</button>
+    {:else}
+      Lädt …
+    {/if}
+  </div>
 {:else if S.phase === 'join'}
   <Join />
 {:else if S.phase === 'who'}

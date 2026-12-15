@@ -102,10 +102,10 @@ export async function resetPin(m) {
   if (await tryDo(() => post(`/members/${m.id}/reset-pin`))) toast(`PIN zurückgesetzt. ${m.name} kann jetzt eine neue festlegen.`);
 }
 /** Krank melden (sich selbst, Admins auch andere): ab heute 1 bis 3 Tage. */
-export async function krank(days, memberId = S.meId) {
+export async function krank(days, memberId = S.meId, grund = '') {
   let res;
-  if (await tryDo(async () => { res = await post('/krank', { days, member_id: memberId }); })) {
-    if (res.abstimmung && !res.angenommen) toast(`Gute Besserung! 🤒 Die Krankmeldung gilt, sobald alle Admins zugestimmt haben (fehlt noch: ${res.fehlt.join(', ')}). Bis dahin bleiben die Dienste.`, 6000);
+  if (await tryDo(async () => { res = await post('/krank', { days, member_id: memberId, grund }); })) {
+    if (res.abstimmung && !res.angenommen) toast(`Krankmeldung abgeschickt 🕒 Wird noch geprüft (fehlt noch: ${res.fehlt.join(', ')}).`, 5000);
     else toast(memberId === S.meId ? 'Gute Besserung! 🤒 Deine Dienste machen heute die anderen.' : `${mName(memberId)} ist krank gemeldet.`, 4000);
     return res;
   }

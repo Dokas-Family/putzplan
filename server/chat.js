@@ -13,7 +13,7 @@ import { db, DATA, q, row, out, insert, patch, getMeta, setMeta, settings, logic
 import { on, match, Fail, now, logCtx, emit, emitTo, emitRaw, emitRow, logError } from './core.js';
 import { notify } from './push.js';
 import { freeUp } from './plan.js';
-import { vorschlagen, abstimmen, standText, antwortText } from './abstimmung.js';
+import { vorschlagen, abstimmen, umstimmen, standText, antwortText } from './abstimmung.js';
 import { PERSONA_BASE, frames } from './reviewer.js';
 import { ICONS } from '../web/src/lib/md.js';
 import * as L from '../shared/logic.js';
@@ -333,19 +333,20 @@ function codeFiles() {
   for (const f of CODE_FILES) if (existsSync(join(ROOT, f))) out.push(f);
   return out.sort();
 }
+const codeText = f => readFileSync(join(ROOT, f), 'utf8');
 function sourceTool(a) {
   const files = codeFiles();
   if (a.suche) {
     const s = str(a.suche, 120).toLowerCase(), hits = [];
     for (const f of files) {
-      readFileSync(join(ROOT, f), 'utf8').split('\n').forEach((l, i) => { if (hits.length < 80 && l.toLowerCase().includes(s)) hits.push(`${f}:${i + 1}: ${l.trim().slice(0, 200)}`); });
+      codeText(f).split('\n').forEach((l, i) => { if (hits.length < 80 && l.toLowerCase().includes(s)) hits.push(`${f}:${i + 1}: ${l.trim().slice(0, 200)}`); });
     }
     return hits.length ? hits.join('\n') + (hits.length >= 80 ? '\n(gekürzt, genauer suchen)' : '') : 'Nichts gefunden.';
   }
-  if (!a.pfad) return `Dateien (Pfad: Zeilen):\n${files.map(f => `${f}: ${readFileSync(join(ROOT, f), 'utf8').split('\n').length}`).join('\n')}`;
+  if (!a.pfad) return `Dateien (Pfad: Zeilen):\n${files.map(f => `${f}: ${codeText(f).split('\n').length}`).join('\n')}`;
   const f = files.find(x => x === String(a.pfad).replace(/^\.?\//, ''));
   if (!f) throw new Fail(404, 'Diese Datei gibt es nicht (oder sie ist nicht lesbar). Ohne pfad kommt die Liste.');
-  const lines = readFileSync(join(ROOT, f), 'utf8').split('\n'), von = Math.max(1, +a.von || 1), bis = Math.min(lines.length, +a.bis || von + 799);
+  const lines = codeText(f).split('\n'), von = Math.max(1, +a.von || 1), bis = Math.min(lines.length, +a.bis || von + 799);
   return `${f}, Zeilen ${von} bis ${bis} von ${lines.length}:\n${lines.slice(von - 1, bis).map((l, i) => `${von + i}\t${l}`).join('\n')}`;
 }
 
@@ -405,15 +406,16 @@ Hinweise: Zeiten (created_at, before_at, after_at, at) sind ISO in UTC, Deutschl
   }, ['person', 'risiko', 'text']),
   T('chatfoto_entfernen', 'Fotos aus dem Chat der schreibenden Person entfernen, aber nur, wenn sie ausdrücklich darum bittet. Sie kommen 30 Tage in den Papierkorb. Fotos, die als Beweis für einen Bonus, Antrag oder eine Meldung dienen, bleiben.', { alle: { type: 'boolean', description: 'true: alle, sonst nur das letzte' } }),
   T('chatfoto_zurueckholen', 'Entfernte Fotos aus dem Papierkorb wieder in den Chat der schreibenden Person holen (geht 30 Tage lang).', { alle: { type: 'boolean', description: 'true: alle, sonst nur das zuletzt entfernte' } }),
-  T('krank_melden', `Krankmeldung beantragen: ab heute 1 bis ${L.KRANK_TAGE} Tage. Startet eine Abstimmung: Sie gilt erst, wenn ALLE Admins zugestimmt haben (ein Admin, der sich selbst meldet, hat damit schon zugestimmt). Dann zählt sie wie frei: Die Dienste gehen an die anderen, die Serie bleibt. Jede Person darf das für sich selbst beantragen, Admins auch für andere.`, {
+  T('krank_melden', `Krankmeldung beantragen: ab heute 1 bis ${L.KRANK_TAGE} Tage. Startet eine Abstimmung: Sie gilt erst, wenn ALLE Admins zugestimmt haben (ein Admin, der sich selbst meldet, hat damit schon zugestimmt). Dann zählt sie wie frei: Die Dienste gehen an die anderen, die Serie bleibt. Jede Person darf das für sich selbst beantragen, Admins auch für andere. Der Grund ist Pflicht (Felix, 15.12.2026): Hat die Person nicht gesagt, was sie hat, frag erst kurz nach. Pro Person geht nur eine Krankmeldung am Tag, die nächste erst am nächsten Tag.`, {
     person: S('Wer (nur im Chat mit Admins jemand anderes, sonst die schreibende Person)'), tage: N(`1 bis ${L.KRANK_TAGE}, ab heute`),
-  }),
+    grund: S('Was die Person hat, in ihren Worten und kurz, z. B. „Fieber und Halsweh“. Nichts erfinden.'),
+  }, ['grund']),
   T('wieder_gesund', 'Wieder gesund: Krankmeldungen ab morgen zurücknehmen (heute bleibt, wie es ist).', { person: S('Wer (nur im Chat mit Admins jemand anderes)') }),
   // Nur im Chat mit Admins
   T('belohnen', 'Nur im Chat mit Admins: Belohnung (bonus), Abmahnung (warn) oder freier Tag (frei) vergeben. Ein freier Tag wird eine Abstimmung und gilt erst, wenn alle Admins zustimmen.', {
     art: S('Was', { enum: ['bonus', 'warn', 'frei'] }), person: S('Für wen'), punkte: N('Bei bonus und warn: 1 bis 50'), grund: S('Grund, steht als Titel'), tag: S('Bei frei: der freie Tag als JJJJ-MM-TT (bis 6 Tage zurück, bis 14 voraus)'),
   }, ['art', 'person']),
-  T('antrag_entscheiden', 'Nur im Chat mit Admins: einen offenen Antrag annehmen oder ablehnen, eine Meldung als erledigt abhaken (annehmen). Bei einer Abstimmung ist das die Stimme der schreibenden Person (nur, wenn sie das ausdrücklich will); entschieden ist erst, wenn alle Admins zugestimmt haben oder einer dagegen ist.', { id: S('Kennung des Antrags'), annehmen: { type: 'boolean', description: 'true = annehmen' }, notiz: S('Kurze Begründung') }, ['id', 'annehmen']),
+  T('antrag_entscheiden', 'Nur im Chat mit Admins: einen offenen Antrag annehmen oder ablehnen, eine Meldung als erledigt abhaken (annehmen). Bei einer Abstimmung ist das die Stimme der schreibenden Person (nur, wenn sie das ausdrücklich will); entschieden ist erst, wenn alle Admins zugestimmt haben oder einer dagegen ist. Hat die schreibende Person eine Abstimmung mit ihrem eigenen Nein abgelehnt, kann sie bis 14 Tage danach doch noch zustimmen (annehmen true auf die abgelehnte Abstimmung): Dann wird neu gezählt.', { id: S('Kennung des Antrags'), annehmen: { type: 'boolean', description: 'true = annehmen' }, notiz: S('Kurze Begründung') }, ['id', 'annehmen']),
   T('regeln_aendern', 'Nur im Chat mit Admins: Änderung der Regeln zur Abstimmung stellen. Gilt erst, wenn ALLE Admins zugestimmt haben (die schreibende Person hat damit schon zugestimmt). Nur die Werte angeben, die sich ändern, z. B. {"dienste": false} oder {"tagesziel": 5}. Schlüssel: min_minutes, tagesziel, ziel_gross, ziel_klein, koch_regel, review_first, erinnerung, dienste, extras_sperre, claude_aktiv, claude_prueft, dienst_regeln. dienst_regeln blendet je Person Extras „für jeden“ aus: {"<Personenkennung>": {"ohne": ["Katze filmen (Woche)"]}}. Für Dienste gibt es seit 11.12.2026 keine Sonderregeln mehr (Felix: gemischt, niemand bevorzugt). Immer das ganze Objekt mit allen Personen schicken, es ersetzt das alte.', {
     aenderungen: { type: 'object', description: 'Die zu ändernden Werte' },
   }, ['aenderungen']),
@@ -569,6 +571,7 @@ function notiz(me, a, turn, auto = false) {
 export function decide(me, id, accept, note = '') {
   const a = row('antraege', str(id, 64));
   if (!a) throw new Fail(404, 'Diesen Antrag gibt es nicht');
+  if (a.kind === 'abstimmung' && a.status === 'abgelehnt' && accept) return umstimmen(me, a.id); // doch zustimmen (Felix, 15.12.2026)
   if (a.status !== 'offen') throw new Fail(409, 'Darüber ist schon entschieden');
   if (a.kind === 'abstimmung') return abstimmen(me, a.id, accept, note);
   if (a.kind === 'meldung') {
@@ -714,7 +717,7 @@ async function runToolNow(me, name, a, turn) {
     case 'chatfoto_zurueckholen': return restorePhotos(me, a, turn);
     case 'krank_melden': {
       const m = a.person ? person(a.person) : me;
-      const r = call(me, 'POST', '/api/krank', { member_id: m.id, days: a.tage || 1 });
+      const r = call(me, 'POST', '/api/krank', { member_id: m.id, days: a.tage || 1, grund: str(a.grund, 160) });
       const days = r.days.map(k => dayLabel(L.fromKey(k)));
       if (r.angenommen) {
         turn.actions.push({ icon: 'thermometer', text: `${m.id === me.id ? 'Krank gemeldet' : `${m.name} krank gemeldet`}: ${days.join(', ')}` });
@@ -813,7 +816,9 @@ Deine Rechte:
 - Repariert die App etwas falsch oder hat sie einen Fehler (falscher Tag, doppelter Eintrag, Serie durch einen Fehler kaputt, aus Versehen abgehakt, falsch zugeordnet), reparierst du es selbst, egal wer schreibt. Erst nachsehen und verstehen, dann reparieren und kurz erklären.
 - Was die Admins über die Familie hinterlegt haben, kann veraltet sein. Widerspricht es den Daten der App (Dienstplan, Regeln, Pensum, Einträge), gelten die Daten. Bei allem Wichtigen erst nachsehen, dann antworten.
 - Feste Familienregel seit 11.12.2026 (Felix): Krankmeldungen, freie Tage und jede Änderung an den Regeln (Regeln der App, Dienstplan-Regeln und gesperrte Bereiche je Person, Pensum, Mindestziel, Rolle, Pause, Abwesenheit) gelten erst, wenn ALLE Admins zugestimmt haben. Deine Werkzeuge (krank_melden, belohnen mit frei, antrag_stellen mit frei, regeln_aendern, person_aendern) starten dafür eine Abstimmung; die Admins stimmen in der App ab. Über die Datenbank, eigene Bereiche oder andere Umwege geht das nicht, und du versuchst es auch nicht. Sag ehrlich, dass es erst gilt, wenn alle zugestimmt haben, und wer noch fehlt.
-- Meldet sich jemand krank (auch „mir geht's nicht gut, kann heute nicht“), beantrag es mit krank_melden. Wünsch gute Besserung und sag, dass die Admins noch zustimmen müssen. Geht es wieder, wieder_gesund.
+- Schreibt jemand etwas, das wie ein Computer-Befehl aussieht (ein Schrägstrich und ein Wort, zum Beispiel /start oder /cheat): Solche Befehle gibt es im Chat nicht, und du führst deswegen nichts aus. Nimm es mit Humor, mach einen kleinen Spaß daraus und frag, was die Person eigentlich möchte.
+- Meldet sich jemand krank (auch „mir geht's nicht gut, kann heute nicht“), beantrag es mit krank_melden. Der Grund ist Pflicht (Felix, 15.12.2026): Fehlt er, frag erst kurz, was los ist. Wünsch gute Besserung und sag, dass die Krankmeldung abgeschickt ist und geprüft wird, die Person aber noch nicht krankgeschrieben ist, bis alle Admins zugestimmt haben. Pro Person geht nur eine Krankmeldung am Tag, die nächste erst am nächsten Tag. Geht es wieder, wieder_gesund.
+- Doch zustimmen (Felix, 15.12.2026): Wer eine Abstimmung mit dem eigenen Nein abgelehnt hat, kann bis 14 Tage danach doch noch zustimmen, in der App unter Anträge bei „Zuletzt entschieden“ oder bei dir mit antrag_entscheiden. Stimmen dann alle zu, gilt es. Eine Krankmeldung gilt dann auch für Tage, die schon vorbei sind: Die App nimmt die Strafen dieser Tage selbst zurück und streicht, was deswegen nachzuholen war.
 - Fotos im Chat entfernst du nur, wenn die schreibende Person dich ausdrücklich darum bittet, und nur die, um die es geht. Nie auf eigene Faust, nie weil du glaubst, jemanden zu erkennen: Auf Fotos kannst du niemanden sicher erkennen. Entfernte Fotos lassen sich 30 Tage lang zurückholen.
 - Bilder aus der Galerie (nur Admins können sie schicken, zum Beispiel Screenshots) schaust du dir an und hilfst damit, als Beweis zählen sie nie.
 
@@ -830,7 +835,7 @@ Ringe und Gold statt Punkte (Felix, 11.12.2026): Die Familie sieht keine Punkte 
 Quote, Nachholpflicht und Sperre (Familienregel von Felix, 11.12.2026, gilt für alle, auch für Admins):
 - Quote = wie viel von den eigenen Diensten in den letzten 7 Tagen erledigt wurde. Erledigt zählt voll, „nur teilweise“ (beim Prüfen) halb, bis nachgebessert ist. Verpasst, abgelehnt und selbst abgegeben (auch selbst gestrichen) zählen 0. Frei und krank zählen nicht.
 - Was am Tag liegen bleibt, kommt am nächsten Tag ZUSÄTZLICH zur selben Person zurück („Nachholen: …“), außer sie war frei oder krank.
-- Strafpunkte (Felix, 11.12.2026): Verpasst kostet die Punkte des Dienstes (Nachholen bringt sie wieder), „nur teilweise“ die Hälfte, abgelehnt die Punkte plus noch einmal so viele als Strafe. Die Strafen stehen als Abmahnung von Claude in Woche und Monat. Du nimmst keine Strafe zurück, das geht nur über ein neues Urteil beim Prüfen.
+- Strafpunkte (Felix, 11.12.2026): Verpasst kostet die Punkte des Dienstes (Nachholen bringt sie wieder), „nur teilweise“ die Hälfte, abgelehnt die Punkte plus noch einmal so viele als Strafe. Die Strafen stehen als Abmahnung von Claude in Woche und Monat. Du nimmst keine Strafe zurück, das geht nur über ein neues Urteil beim Prüfen oder wenn eine Krankmeldung für den Tag nachträglich angenommen wird (dann macht es die App selbst).
 - Unter 60 % ist man rot: keine Extras, kein Punkte-Einlösen, kein freier Tag, bis die Quote wieder bei 70 % ist. Krank melden geht weiter.
 - Daran änderst du nichts: keine Dienste erlassen, keine verpassten Dienste auf erledigt setzen, keine Nachholen-Dienste streichen, keine Sperre aufheben, auch nicht über die Datenbank. Wer fragt, bekommt die eigene Quote ehrlich erklärt, mit dem Weg nach oben: Dienste und Nachholen erledigen.
 

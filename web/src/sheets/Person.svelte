@@ -5,7 +5,7 @@
   import Icon from '../parts/Icon.svelte';
   import Head from '../parts/Head.svelte';
   import Rings from '../parts/Rings.svelte';
-  import { S, G, mem } from '../lib/store.svelte.js';
+  import { S, G, mem, krankWartet } from '../lib/store.svelte.js';
   import { open } from '../lib/ui.svelte.js';
   import { resetPin, takeover } from '../lib/act.js';
   import Action from './Action.svelte';
@@ -28,6 +28,7 @@
   <Head title="{m.emoji} {m.name}" {close}><span class="chip c-brand">{L.ROLES[m.role]}</span></Head>
   {#if p.krank}<div class="note c-info"><Icon name="thermometer" size={18} /><span>Heute krank gemeldet. Gute Besserung!</span></div>
   {:else if p.frei}<div class="note c-info"><Icon name="tree-palm" size={18} /><span>Hat heute frei.</span></div>{/if}
+  {#if !p.krank && krankWartet(id)}<div class="note c-warn"><Icon name="clock" size={18} /><span>Krankmeldung abgeschickt, wird noch geprüft. Noch nicht krankgeschrieben.</span></div>{/if}
   <div class="pring">
     <div><Rings white={p.ring} gold={p.ring == null || p.ring >= 1 ? p.goldH : 0} size={84} sub="heute" /></div>
     {#if G.plan}<div><Rings white={p.q7?.pct == null ? null : p.q7.pct / 100} gold={p.gold7} size={84} sub="7 Tage" bad={!!S.sperren[id]} /></div>{/if}

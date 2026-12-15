@@ -8,7 +8,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { q, row, out, insert, patch, remove, getMeta, setMeta, settings, logicState } from './db.js';
 import { emit, emitDel, emitSettings, emitAll, now } from './core.js';
 import { notify } from './push.js';
-import { nachholenHeute, nachholenMerken, strafe, punkteVon } from './quote.js';
+import { nachholenHeute, nachholenMerken, nachholListe, strafe, strafenWeg, sperrenBald, punkteVon } from './quote.js';
 import * as L from '../shared/logic.js';
 
 const tie = s => createHash('sha256').update(s).digest().readUInt32BE(0) / 2 ** 32;
@@ -208,6 +208,33 @@ export function takeBack(d = new Date(), memberId = null) {
     gone.push(r);
   }
   return gone;
+}
+/**
+ * Eine Krankmeldung gilt erst im Nachhinein (Felix, 15.12.2026, Iris war am 14.12. krank und es wurde zu spät
+ * abgestimmt): Was an dem Tag liegen blieb, zählt nicht. Die Strafen dafür gehen zurück, und was deswegen nachzuholen
+ * ist, fällt weg, auch „Nachholen: …“ von heute. War so ein Dienst heute ohnehin dran, wird er neu verteilt.
+ * Angefangenes und Erledigtes bleibt. In der Quote zählt der Tag durch den Krank-Eintrag von selbst nicht mehr.
+ */
+export function krankNachtrag(memberId, k, d = new Date()) {
+  const res = { strafen: 0, nachholen: 0 }, nach = 'nachholen:' + k;
+  for (const r of q.all("select * from entries where member_id = ? and status = 'missed'", memberId)) {
+    const e = out('entries', r), spaeter = e.note === nach;
+    if (!L.isDuty(e) || (!spaeter && L.dutyDay(e) !== k)) continue;
+    res.strafen += strafenWeg(e.id).length;
+    if (spaeter) { patch('entries', e.id, { status: 'rejected' }); emit('entries', row('entries', e.id)); } // an einem späteren Tag wieder liegen geblieben
+  }
+  const list = nachholListe(), bleibt = list.filter(x => !(x.member_id === memberId && x.seit === k));
+  if (bleibt.length !== list.length) { setMeta('nachholen', bleibt); res.nachholen += list.length - bleibt.length; }
+  let neu = false;
+  for (const r of q.all("select * from entries where member_id = ? and status = 'todo' and note = ?", memberId, nach)) {
+    remove('entries', r.id);
+    emitDel('entries', r.id);
+    res.nachholen++;
+    if (!r.slot) neu = true; // war heute ohnehin dran: jemand muss ihn machen
+  }
+  if (neu && L.planOn(settings(), d)) tell(makePlan(d), 'Neuer Dienst für dich');
+  sperrenBald(); // die Woche neu rechnen: ohne den Tag ist die Person vielleicht nicht mehr rot
+  return res;
 }
 /**
  * Tagesregeln festschreiben (beim Start und jede Stunde, also kurz nach Mitternacht für den neuen Tag):

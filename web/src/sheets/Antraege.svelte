@@ -34,6 +34,16 @@
     }
     if (!G.openAntraege.length) close();
   }
+  // Doch zustimmen (Felix, 15.12.2026): Wer selbst dagegen war, kann das bis 14 Tage danach zurücknehmen
+  const kannDoch = a => a.kind === 'abstimmung' && a.status === 'abgelehnt' && stimme(a, S.meId) === false && Date.now() - new Date(a.decided_at || a.created_at) < 14 * 864e5;
+  async function doch(a) {
+    if (!confirm(`Doch zustimmen?\n\n${a.reason}\n\nSind dann alle Admins dafür, gilt es sofort.`)) return;
+    let r;
+    if (await tryDo(async () => { r = await post(`/antraege/${a.id}/decide`, { accept: true }); })) {
+      const st = r?.antrag?.status;
+      toast(st === 'angenommen' ? 'Alle sind dafür, gilt ab jetzt' : st === 'offen' ? 'Deine Stimme ist geändert. Die anderen fehlen noch.' : 'Deine Stimme ist geändert. Es bleibt abgelehnt, weil noch jemand dagegen ist.', 5000);
+    }
+  }
 </script>
 
 <Head title="Anträge und Abstimmungen" {close} />
@@ -95,5 +105,6 @@
   <h2 style="margin-top:14px">Zuletzt entschieden</h2>
   {#each done as a (a.id)}
     <p class="sub">{a.status === 'angenommen' ? '✅' : a.status === 'erledigt' ? '👀' : '❌'} {a.kind === 'abstimmung' ? `${fg(a) ? 'Freigabe' : 'Abstimmung'}: ${a.reason}` : `${mName(a.member_id)}: ${what(a)} · ${a.reason}`}{a.kind === 'abstimmung' ? '' : a.decided_by ? ` (${mName(a.decided_by)})` : ''}</p>
+    {#if kannDoch(a)}<button class="btn sec" style="margin:-2px 0 12px" onclick={() => doch(a)}><Icon name="rotate-ccw" size={15} />Doch zustimmen</button>{/if}
   {/each}
 {/if}

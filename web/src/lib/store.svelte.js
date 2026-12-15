@@ -3,6 +3,7 @@ import * as L from '../../../shared/logic.js';
 
 class Store {
   phase = $state('boot'); // boot | join | who | app
+  bootMsg = $state(''); // warum der Start gerade nicht klappt (keine Verbindung, Server nicht da); die App versucht es von selbst weiter
   joinError = $state('');
   picker = $state.raw([]); // Personen für den Anmeldeschirm
   meId = $state(null);
@@ -189,15 +190,37 @@ export const reactionsOf = id => reactionsBy.get(id) || [];
 export const taskOf = id => (id === 'wasch' ? L.WASCH : S.tasks.find(t => t.id === id));
 
 // ---------- Anfragen ----------
-export async function api(method, path, body) {
-  let r;
-  try { r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body || {}) }); }
-  catch { throw new Error('Keine Verbindung. Versuch es gleich nochmal.'); }
-  const data = await r.json().catch(() => ({}));
+const offline = () => Object.assign(new Error('Keine Verbindung. Versuch es gleich nochmal.'), { offline: true });
+/**
+ * Schickt eine Anfrage und liest die Antwort: [Antwort, Inhalt] (Inhalt null, wenn er nicht lesbar ankam).
+ * Mit `wait` wird abgebrochen, sobald so lange gar nichts ankommt, weder die Antwort noch ein weiteres Stück davon.
+ * Handys lassen eine tote Verbindung sonst minutenlang hängen. Langsames Netz, das noch liefert, darf weiterlaufen.
+ */
+async function ask(url, init, wait) {
+  if (!wait) { const r = await fetch(url, init); return [r, await r.json().catch(() => null)]; }
+  const ctl = new AbortController();
+  let timer;
+  const alive = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(), wait); };
+  alive();
+  try {
+    const r = await fetch(url, { ...init, signal: ctl.signal });
+    const rd = r.body?.getReader?.(), dec = new TextDecoder();
+    if (!rd) return [r, await r.json().catch(() => null)];
+    let text = '';
+    for (;;) { const { done, value } = await rd.read(); if (done) break; text += dec.decode(value, { stream: true }); alive(); }
+    try { return [r, JSON.parse(text + dec.decode())]; } catch { return [r, null]; }
+  } finally { clearTimeout(timer); }
+}
+export async function api(method, path, body, wait = 0) {
+  let r, data;
+  try { [r, data] = await ask('/api' + path, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body || {}) }, wait); }
+  catch { throw offline(); }
   if (!r.ok) {
     if (r.status === 401 && S.phase === 'app') boot();
-    throw Object.assign(new Error(data.error || 'Hat nicht geklappt'), { status: r.status });
+    throw Object.assign(new Error(data?.error || 'Hat nicht geklappt'), { status: r.status });
   }
+  // „Hat geklappt“ ohne lesbaren Inhalt: unterwegs abgerissen, oder etwas anderes hat geantwortet (z. B. die Anmeldeseite eines WLANs)
+  if (!data) throw offline();
   for (const c of data.changes || []) apply(c);
   // Admin unter Aufsicht: noch nicht passiert, ein anderer Admin muss zustimmen. Nach der Meldung der Aktion zeigen.
   if (data.freigabe && !data.angenommen) setTimeout(() => onFreigabe?.(`Noch nicht passiert: Das gilt erst, wenn ${data.fehlt.join(' oder ')} zustimmt.`), 60);
@@ -206,6 +229,8 @@ export async function api(method, path, body) {
 let onFreigabe = null;
 /** Wer die Meldung „wartet auf Freigabe“ zeigt (ui.svelte.js trägt sich ein, ohne Ring-Import). */
 export const meldeFreigabe = fn => { onFreigabe = fn; };
+/** Krankmeldung dieser Person, die abgeschickt, aber noch nicht von allen Admins bestätigt ist (Uhr-Anzeige). */
+export const krankWartet = id => S.antraege.find(a => a.kind === 'abstimmung' && a.status === 'offen' && a.vorschlag?.art === 'krank' && a.member_id === id);
 export const post = (path, body) => api('POST', path, body);
 export const put = (path, body) => api('PUT', path, body);
 export const del = path => api('DELETE', path);
@@ -231,9 +256,10 @@ export function apply(c) {
 }
 
 // ---------- Start, Anmeldung, Live-Kanal ----------
+const WAIT = 15e3; // kommt beim Start oder beim Nachladen des Standes so lange gar nichts an, gilt die Verbindung als tot
 let es = null, hiddenAt = 0;
 async function loadState() {
-  const st = await api('GET', '/state');
+  const st = await api('GET', '/state', null, WAIT);
   const old = new Set(S.older.map(e => e.id)); // Reaktionen zu nachgeladenen alten Fotos behalten
   S.meId = st.me; S.members = st.members; S.tasks = st.tasks; S.entries = st.entries; S.log = st.log;
   S.reactions = [...st.reactions, ...S.reactions.filter(r => old.has(r.entry_id))];
@@ -277,26 +303,45 @@ function readMove() {
     return typeof j?.f === 'string' ? j : null;
   } catch { return null; }
 }
+/** Fehler, bei denen ein neuer Versuch hilft: keine Verbindung, oder der Server ist gerade nicht da (z. B. während eines Updates). */
+const flaky = e => !e.status || e.status >= 500;
+let bootRun = 0, bootTry = 0, bootTimer = 0;
+/**
+ * Start der App, und Neustart, wenn die Anmeldung weg ist oder der Live-Kanal zugeht.
+ * Klappt es wegen der Verbindung oder des Servers nicht, bleibt die App, wo sie ist, sagt auf dem Ladeschirm warum und
+ * versucht es in wachsenden Abständen von selbst wieder. Vorher blieb sie dann für immer bei „Lädt …“ stehen, oder
+ * ein angemeldetes Gerät landete beim Einladungslink (15.12.2026).
+ */
 export async function boot() {
+  const run = ++bootRun, stale = () => run !== bootRun; // ein neuerer Aufruf löst einen laufenden ab
+  clearTimeout(bootTimer); bootTimer = 0;
   es?.close(); es = null;
   const code = /join=([\w-]+)/.exec(location.hash)?.[1], move = readMove();
-  let s;
   try {
-    s = await api('GET', '/session');
-    if (!s.joined && code) s = await api('POST', '/join', { code }).catch(e => { S.joinError = e.message; return s; });
+    let s = await api('GET', '/session', null, WAIT);
+    if (stale()) return;
+    if (!s.joined && code) s = await api('POST', '/join', { code }).catch(e => { if (flaky(e)) throw e; S.joinError = e.message; return s; });
     if (move) {
       S.preselect = move.me || null; // der Anmeldeschirm springt gleich zum richtigen Namen
       let next = '/';
       if (!s.joined) {
-        try { s = await api('POST', '/join', { v1: move.f }); next = '/#join=' + s.code; } catch (e) { S.joinError = e.message; }
+        try { s = await api('POST', '/join', { v1: move.f }); next = '/#join=' + s.code; } catch (e) { if (flaky(e)) throw e; S.joinError = e.message; }
       }
       history.replaceState(null, '', next); // den alten Geheimcode nicht in der Adresse stehen lassen
     }
-  } catch (e) { S.joinError = e.message; return void (S.phase = 'join'); }
-  if (!s.joined) return void (S.phase = 'join');
-  S.picker = s.members;
-  if (!s.me) return void (S.phase = 'who');
-  await enter();
+    if (stale()) return;
+    if (!s.joined) S.phase = 'join';
+    else { S.picker = s.members; if (!s.me) S.phase = 'who'; else await enter(stale); }
+    if (stale()) return;
+    bootTry = 0; S.bootMsg = '';
+  } catch (e) {
+    if (stale()) return;
+    const netz = e.offline || e.status;
+    if (!netz) { console.error(e); window.reportError?.(e); } // kein Verbindungsproblem, sondern ein Fehler in der App: ans Server-Log melden
+    S.bootMsg = e.offline ? 'Keine Verbindung.' : e.status >= 500 ? 'Der Putzplan ist gerade nicht erreichbar.' : netz ? e.message : 'Da ist etwas schiefgegangen.';
+    if (S.phase === 'app') S.online = false; // die App bleibt offen und zeigt oben „Keine Verbindung“
+    bootTimer = setTimeout(boot, Math.min(15e3, 1500 * 2 ** bootTry++));
+  }
 }
 export async function join(link) {
   const code = /join=([\w-]+)/.exec(link)?.[1] || link.trim();
@@ -309,7 +354,7 @@ export async function login(member_id, pin) { await api('POST', '/login', { memb
 const savedTab = () => { try { return JSON.parse(localStorage.getItem('pp_view') || 'null')?.tab || null; } catch { return null; } };
 // Übersicht und Rangliste sind seit dem großen Update der Reiter „Familie“
 const OLD_TABS = { uebersicht: 'familie', rang: 'familie' };
-async function enter() { S.chat = []; S.chatBusy = {}; await loadState(); loadSeen(); loadChatSeen(); const t = savedTab(); S.tab = OLD_TABS[t] || t || (me?.role === 'admin' ? 'familie' : 'heute'); S.phase = 'app'; connect(); }
+async function enter(stale = () => false) { S.chat = []; S.chatBusy = {}; await loadState(); if (stale()) return; loadSeen(); loadChatSeen(); const t = savedTab(); S.tab = OLD_TABS[t] || t || (me?.role === 'admin' ? 'familie' : 'heute'); S.phase = 'app'; connect(); }
 export async function switchPerson() { await post('/logout'); await boot(); }
 export async function leave() { await post('/leave'); history.replaceState(null, '', '/'); await boot(); }
 
@@ -317,8 +362,10 @@ setInterval(() => { S.now = Date.now(); }, 30e3);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return void (hiddenAt = Date.now());
   S.now = Date.now();
+  if (bootTimer) return void boot(); // der Start wartete gerade auf den nächsten Versuch: jetzt gleich
   if (S.phase !== 'app') return;
   // Handys kappen die Verbindung im Hintergrund gern stillschweigend: nach einer Pause einmal frisch laden
   if (!es || es.readyState === 2) connect();
   if (Date.now() - hiddenAt > 20e3) loadState().catch(() => {});
 });
+addEventListener('online', () => { if (bootTimer) boot(); }); // das Netz ist wieder da: nicht erst den nächsten Versuch abwarten
