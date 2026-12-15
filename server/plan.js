@@ -60,6 +60,16 @@ function dueTasks(st, d, ix) {
 }
 /** Wer darf diesen Dienst bekommen? Böden („nur die Kleinen“) nur die Kinder, Kinder sonst nur Leichtes. */
 const darf = (m, t) => (t.kinder ? m.role === 'kind' : m.role !== 'kind' || t.leicht);
+/**
+ * Wer einen Dienst per Joker eingesetzt oder selbst abgegeben hat, bekommt ihn im selben Zeitraum nicht wieder
+ * (Felix, 15.12.2026: Mias Joker für die Sven-Küche kam am nächsten Morgen und noch einmal beim Neu-Verteilen nach
+ * Iris' Krankmeldung zu ihr zurück). Einmalige Aufgaben haben immer den Zeitraum „einmal“, kommen also gar nicht wieder.
+ */
+function abgegeben(st) {
+  const weg = new Set();
+  for (const e of st.entries) if (e.status === 'rejected' && (e.note === 'joker' || e.note === 'abgegeben')) weg.add(`${e.task_id}|${e.period}|${e.member_id}`);
+  return (m, t, period) => weg.has(`${t.id}|${period}|${m.id}`);
+}
 /** Offene Dienst-Minuten je Person an diesem Tag. */
 function loadOf(st, k, ids) {
   const load = Object.fromEntries(ids.map(id => [id, 0])), tasks = new Map(st.tasks.map(t => [t.id, t]));
@@ -124,8 +134,9 @@ export function makePlan(d = new Date(), st = logicState()) {
     st.entries.push(out('entries', row('entries', e.id)));
     made.push(row('entries', e.id));
   }
+  const weg = abgegeben(st);
   for (const t of tasks) {
-    const cands = alle.filter(m => darf(m, t));
+    const period = L.periodOf(t, d), cands = alle.filter(m => darf(m, t) && !weg(m, t, period));
     if (!cands.some(m => !ghost.has(m.id))) continue; // heute niemand da, der darf: bleibt offen
     const tk = L.taskKey(t.title);
     let best = null, bestScore = Infinity;
@@ -264,11 +275,11 @@ export function freeUp(memberId, d = new Date()) {
   const st = logicState(), k = L.dKey(d);
   if (!L.krankAm(st, memberId, k)) return tell(makePlan(d, st), `Neuer Dienst, ${name} hat frei`);
   const tasks = new Map(st.tasks.map(t => [t.id, t])), ppl = people(st, d), made = [];
-  const load = loadOf(st, k, ppl.map(m => m.id)), w = Object.fromEntries(ppl.map(m => [m.id, L.weight(m, d)]));
+  const load = loadOf(st, k, ppl.map(m => m.id)), w = Object.fromEntries(ppl.map(m => [m.id, L.weight(m, d)])), weg = abgegeben(st);
   for (const r of gone) {
     const t = tasks.get(r.task_id);
     if (!t || !L.istHaupt(t)) { if (t) skip(k, t.id); continue; }
-    const wer = vertretung(st, d, ppl.filter(m => darf(m, t)), load, w);
+    const wer = vertretung(st, d, ppl.filter(m => darf(m, t) && !weg(m, t, r.period)), load, w);
     if (!wer) continue;
     const e = { id: randomUUID(), task_id: t.id, title: r.title, member_id: wer.id, period: r.period, slot: r.slot || '', status: 'todo', points: 0, created_at: now(), created_by: 'plan', helpers: [], fuer: memberId };
     try { insert('entries', e); } catch (err) { if (/UNIQUE/i.test(err.message)) continue; throw err; }

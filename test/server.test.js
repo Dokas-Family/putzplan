@@ -432,6 +432,42 @@ test('Dienstplan ohne Sonderregeln: gemischt, Böden nur für die Kleinen, krank
   db.prepare("update tasks set active = 0 where id in ('test-boden', 'test-kueche')").run();
 });
 
+test('Joker und Abgeben: der Dienst kommt beim Neu-Verteilen nicht zur selben Person zurück', async () => {
+  // Mia hat aus dem Dienstplan-Test heute frei: für diesen Test aufheben, am Ende wiederherstellen
+  const frei = db.prepare("select id from entries where task_id = 'frei' and member_id = ? and status = 'done'").all(MIA).map(r => r.id);
+  for (const id of frei) db.prepare("update entries set status = 'rejected' where id = ?").run(id);
+  // Erst ist nur Mia da (alle anderen Pensum 0), damit die Dienste sicher bei ihr landen
+  const pensum = db.prepare('select id, w_weekday, w_weekend from members').all();
+  db.prepare('update members set w_weekday = 0, w_weekend = 0 where id <> ?').run(MIA);
+  db.prepare('update members set w_weekday = 1, w_weekend = 1 where id = ?').run(MIA);
+  await admin.put('/api/tasks/test-joker', { title: 'Testjoker Spüle', room: 'Küche', freq: 'daily', minutes: 4, points: 3, pflicht: true });
+  await admin.put('/api/tasks/test-weg', { title: 'Testweg Tisch', room: 'Küche', freq: 'daily', minutes: 4, points: 3, pflicht: true });
+  await admin.post('/api/plan/redo');
+  let st = await admin.get('/api/state');
+  const offen = id => st.entries.find(e => e.task_id === id && e.status === 'todo');
+  for (const id of ['test-joker', 'test-weg']) assert.equal(offen(id)?.member_id, MIA, 'bei Mia: ' + id);
+  // direkt in der Datenbank: im Test hat Mia keine goldene Woche und ist kein Admin (Streichen dürfen nur Admins)
+  db.prepare("update entries set status = 'rejected', note = 'joker' where id = ?").run(offen('test-joker').id);
+  db.prepare("update entries set status = 'rejected', note = 'abgegeben' where id = ?").run(offen('test-weg').id);
+  // Neu verteilen, während nur Mia da ist: die Dienste bleiben offen, statt zu ihr zurückzukommen
+  await admin.post('/api/plan/redo');
+  st = await admin.get('/api/state');
+  for (const id of ['test-joker', 'test-weg']) assert.equal(offen(id), undefined, 'nicht wieder bei Mia: ' + id);
+  // Sind die anderen wieder da, bekommt jemand anderes die Dienste
+  for (const p of pensum) db.prepare('update members set w_weekday = ?, w_weekend = ? where id = ?').run(p.w_weekday, p.w_weekend, p.id);
+  await admin.post('/api/plan/redo');
+  st = await admin.get('/api/state');
+  for (const id of ['test-joker', 'test-weg']) {
+    const e = offen(id);
+    assert.ok(e, 'wieder verteilt: ' + id);
+    assert.notEqual(e.member_id, MIA, 'an jemand anderen: ' + id);
+  }
+  // aufräumen für die folgenden Tests
+  db.prepare("update tasks set active = 0 where id in ('test-joker', 'test-weg')").run();
+  for (const id of frei) db.prepare("update entries set status = 'done' where id = ?").run(id);
+  await admin.post('/api/plan/redo');
+});
+
 test('Video zum Foto: nur Beteiligte, nur echte Videos, abspielbar in Stücken', async () => {
   const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(88, 7)]);
   const path = `/api/entries/${entry.id}/video?step=after`, head = { 'Content-Type': 'video/mp4', 'X-Putzplan': '1' };
